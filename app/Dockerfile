@@ -14,4 +14,7 @@ FROM basis AS test
 
 COPY --from=composer:2.11.4 /usr/bin/composer /usr/local/bin/composer
 
+# Die Tailwind-Binary (musl) braucht libstdc++; sie läuft nur in diesem Image (Vorschau, tests/vorschau.sh).
+RUN apk add --no-cache libstdc++ libgcc
+
 CMD ["vendor/bin/phpunit"]

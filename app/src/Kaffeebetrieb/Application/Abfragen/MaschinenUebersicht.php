@@ -19,6 +19,8 @@ final readonly class MaschinenUebersicht
         public int $bezuege,
         public int $entkalkungsgrenze,
         public Zustand $zustand,
+        /** @var list<GetraenkAuswahl> */
+        public array $getraenke,
     ) {
     }
 }

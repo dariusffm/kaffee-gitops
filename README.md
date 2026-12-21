@@ -66,14 +66,45 @@ daten/      Alles Lokale: Images, Forgejo, Datenbank, Zugänge (gitignored)
 Die App folgt Domain-Driven Design. Unter `app/src/Kaffeebetrieb/` liegen vier Schichten:
 `Domain` (die Kaffeemaschine und ihre Regeln, reines PHP), `Application` (ein Befehl je
 Anwendungsfall, Abfragen für die Anzeige), `Infrastructure` (Doctrine und PostgreSQL) und
-später `UI`. Ein Architekturtest wacht darüber, dass die Domäne kein Framework kennt.
+`UI` (die Controller, dünn: Befehl bauen, Handler aufrufen, Ausnahme in Meldung übersetzen).
+Ein Architekturtest wacht darüber, dass die Domäne kein Framework kennt und die Oberfläche
+nie die Infrastruktur.
 
 Alle Tests laufen gegen eine Wegwerf-Datenbank in Docker, die danach wieder verschwindet.
-PHP und Composer stecken im Test-Image, auf dem Rechner braucht es auch hier nur Docker:
+PHP und Composer stecken im Test-Image, auf dem Rechner braucht es auch hier nur Docker.
+Der erste Lauf lädt die PHP- und JavaScript-Pakete aus dem Netz:
 
 ```bash
 cd app && sh tests/integrationstests.sh
 ```
+
+### Oberfläche ansehen
+
+```bash
+cd app && sh tests/vorschau.sh
+```
+
+Das Skript startet eine Wegwerf-Datenbank, legt die Maschinen Flur und Küche an, baut das
+CSS mit Tailwind und stellt die App auf http://127.0.0.1:3090. Anmelden kannst du dich als
+`kaffeetrinker` (bezieht Kaffee) oder `barista` (darf zusätzlich Wasser und Bohnen nachfüllen
+und entkalken), beide mit dem Passwort `kaffee-demo`. Mit Strg-C verschwindet alles wieder.
+Der erste Lauf lädt die Tailwind-Binary und die JavaScript-Pakete aus dem Netz.
+
+### Umgebungsvariablen der App
+
+Die App liest keine `.env`-Datei. Alle Werte kommen aus der Umgebung des Prozesses:
+
+| Variable | Bedeutung |
+|---|---|
+| `APP_ENV`, `APP_SECRET` | Umgebung (`prod`, `dev`, `test`) und Schlüssel für Sitzungen |
+| `DATABASE_URL` | PostgreSQL-Verbindung |
+| `DEFAULT_URI` | Basis-Adresse für Links außerhalb eines Requests |
+| `KAFFEE_PASSWORT_HASH` | Passwort-Hash für `kaffeetrinker` und `barista`, erzeugt mit `docker run --rm -i php:8.5-cli-alpine php -r 'echo password_hash(trim(fgets(STDIN)), PASSWORD_BCRYPT);'` (Passwort eintippen, Eingabetaste; es landet nicht in der Shell-Verlaufsliste) |
+
+Die Sitzung läuft über ein Cookie mit `httponly` und `samesite=lax`. `secure` setzt Symfony
+nur bei HTTPS selbst; lokal über HTTP bleibt es aus. `/lebt` und `/gesundheit` brauchen weder
+Anmeldung noch Sitzung: `/lebt` antwortet immer, `/gesundheit` nur bei erreichbarer Datenbank
+(sonst 503).
 
 ## Die Serie
 

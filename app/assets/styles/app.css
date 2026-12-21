@@ -1,0 +1,138 @@
+@import "tailwindcss" source(none);
+@source "../../templates";
+
+/*
+ * Farben mit Namen aus dem Café: Tafel (Kopfzeile), Papier (Hintergrund), Tinte (Text).
+ * Jedes Farbpaar aus Schrift und Fläche hat mindestens 4,5:1 Kontrast (WCAG AA).
+ */
+@theme {
+    --font-serif: Charter, "Bitstream Charter", "Sitka Text", Cambria, "Iowan Old Style", serif;
+    --font-sans: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+
+    --color-tafel: #17262b;
+    --color-tafel-text: #e6eeea;
+    --color-papier: #eef1ed;
+    --color-flaeche: #fbfcfa;
+    --color-linie: #c9d2cc;
+    --color-tinte: #1b2a2e;
+    --color-gedaempft: #4f5f64;
+
+    --color-bereit: #176b4d;
+    --color-bereit-hell: #d9eee2;
+    --color-wasser: #1b5f8c;
+    --color-wasser-hell: #d8e8f3;
+    --color-bohne: #774622;
+    --color-bohne-hell: #f1e3d5;
+    --color-kalk: #7a4a00;
+    --color-kalk-hell: #fbe9c6;
+    --color-fehler: #9b2c2c;
+    --color-fehler-hell: #f8e0e0;
+}
+
+@layer base {
+    html {
+        background-color: var(--color-papier);
+        color: var(--color-tinte);
+        font-family: var(--font-sans);
+    }
+
+    :focus-visible {
+        outline: 3px solid var(--color-wasser);
+        outline-offset: 2px;
+    }
+
+    /* Auf der dunklen Kopfzeile reicht das Blau nicht (unter 3:1); dort die helle Schriftfarbe. */
+    header :focus-visible {
+        outline-color: var(--color-tafel-text);
+    }
+}
+
+@layer components {
+    /* Ein Messglas: Skala bei 25, 50 und 75 Prozent, darüber der Füllstand. */
+    .messglas {
+        position: relative;
+        height: 0.75rem;
+        overflow: hidden;
+        border-radius: 0.125rem;
+        background-color: var(--color-linie);
+    }
+
+    .messglas > span {
+        display: block;
+        height: 100%;
+        transition: width 0.4s ease;
+    }
+
+    .messglas::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background-image: linear-gradient(to right, var(--color-flaeche) 0 2px, transparent 2px);
+        background-size: 25% 100%;
+        background-position: 100% 0;
+        opacity: 0.8;
+        pointer-events: none;
+    }
+
+    .knopf {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 2.75rem;
+        padding: 0.5rem 1rem;
+        border: 2px solid var(--color-tafel);
+        border-radius: 0.25rem;
+        background-color: var(--color-tafel);
+        color: var(--color-tafel-text);
+        font-weight: 600;
+        cursor: pointer;
+        transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .knopf:hover:not(:disabled) {
+        background-color: var(--color-bereit);
+        border-color: var(--color-bereit);
+    }
+
+    .knopf:disabled {
+        border-color: var(--color-linie);
+        background-color: var(--color-linie);
+        color: var(--color-gedaempft);
+        cursor: not-allowed;
+    }
+
+    .knopf-leise {
+        background-color: transparent;
+        color: var(--color-tinte);
+        border-color: var(--color-gedaempft);
+    }
+
+    .knopf-leise:hover:not(:disabled) {
+        background-color: var(--color-tafel);
+        border-color: var(--color-tafel);
+        color: var(--color-tafel-text);
+    }
+
+    .knopf-faellig {
+        border-color: var(--color-kalk);
+        background-color: var(--color-kalk-hell);
+        color: var(--color-kalk);
+    }
+
+    .eingabe {
+        display: block;
+        width: 100%;
+        min-height: 2.75rem;
+        padding: 0.5rem 0.75rem;
+        border: 2px solid var(--color-gedaempft);
+        border-radius: 0.25rem;
+        background-color: var(--color-flaeche);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .messglas > span,
+    .knopf {
+        transition: none;
+    }
+}

@@ -1,0 +1,27 @@
+{% extends 'base.html.twig' %}
+
+{% block title %}Anmelden · Kaffeebetrieb{% endblock %}
+
+{% block body %}
+    <section class="mx-auto mt-6 max-w-md rounded border border-linie bg-flaeche p-6 shadow-sm sm:p-8">
+        <h1 class="font-serif text-3xl">Anmelden</h1>
+        <p class="mt-2 text-gedaempft">Zugang für Kaffeetrinker und Baristas.</p>
+
+        {% if fehler %}
+            <p data-meldung="fehler" role="alert" class="mt-5 rounded border-l-8 border-fehler bg-fehler-hell px-4 py-3 font-medium text-fehler">{{ fehler }}</p>
+        {% endif %}
+
+        <form method="post" action="{{ path('app_anmelden') }}" data-turbo="false" class="mt-6 space-y-5">
+            <div>
+                <label for="benutzername" class="mb-1 block font-semibold">Benutzername</label>
+                <input type="text" id="benutzername" name="_username" value="{{ benutzername }}" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus class="eingabe">
+            </div>
+            <div>
+                <label for="passwort" class="mb-1 block font-semibold">Passwort</label>
+                <input type="password" id="passwort" name="_password" autocomplete="current-password" required class="eingabe">
+            </div>
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token('authenticate') }}" data-controller="csrf-protection">
+            <button type="submit" class="knopf w-full">Anmelden</button>
+        </form>
+    </section>
+{% endblock %}

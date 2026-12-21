@@ -55,20 +55,26 @@ final class Maschine
 
     public function bruehen(Getraenk $getraenk, Benutzername $bezogenVon, \DateTimeImmutable $bezogenAm): void
     {
-        if ($this->entkalkungsgrenze->istErreichtBei($this->bezuege)) {
-            throw BezugAbgelehnt::weilEntkalkenFaellig();
-        }
-        if (!$this->wasser->reichtFuer($getraenk->wasser())) {
-            throw BezugAbgelehnt::weilWasserFehlt($getraenk);
-        }
-        if (!$this->bohnen->reichtFuer($getraenk->bohnen())) {
-            throw BezugAbgelehnt::weilBohnenFehlen($getraenk);
+        $hindernis = $this->bezugsHindernis($getraenk);
+        if ($hindernis !== null) {
+            throw $hindernis;
         }
 
         $this->wasser = $this->wasser->minus($getraenk->wasser());
         $this->bohnen = $this->bohnen->minus($getraenk->bohnen());
         ++$this->bezuege;
         $this->ereignisse[] = new KaffeeBezogen($this->kennung, $getraenk, $bezogenVon, $bezogenAm);
+    }
+
+    /** Warum dieses Getränk jetzt nicht geht; `null`, wenn es geht. Dieselbe Prüfung wie in `bruehen`. */
+    public function bezugsHindernis(Getraenk $getraenk): ?BezugAbgelehnt
+    {
+        return match (true) {
+            $this->entkalkungsgrenze->istErreichtBei($this->bezuege) => BezugAbgelehnt::weilEntkalkenFaellig(),
+            !$this->wasser->reichtFuer($getraenk->wasser()) => BezugAbgelehnt::weilWasserFehlt($getraenk),
+            !$this->bohnen->reichtFuer($getraenk->bohnen()) => BezugAbgelehnt::weilBohnenFehlen($getraenk),
+            default => null,
+        };
     }
 
     public function wasserNachfuellen(): void

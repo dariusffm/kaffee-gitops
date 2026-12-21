@@ -1,0 +1,22 @@
+{% extends 'base.html.twig' %}
+
+{% block title %}Maschinen · Kaffeebetrieb{% endblock %}
+
+{% block body %}
+    <h1 class="font-serif text-3xl">Maschinen</h1>
+
+    <div data-controller="aktualisieren" data-aktualisieren-url-value="{{ path('app_maschinen') }}"
+         data-action="turbo:frame-missing->aktualisieren#rahmenFehlt turbo:fetch-request-error->aktualisieren#verbindungFehlt
+                      turbo:before-fetch-response->aktualisieren#antwortErhalten turbo:before-frame-render->aktualisieren#vorDemErsetzen
+                      turbo:submit-start->aktualisieren#sendenBeginnt turbo:submit-end->aktualisieren#sendenEndet
+                      turbo:frame-load->aktualisieren#rahmenGeladen" class="mt-6">
+        <p data-aktualisieren-target="ansage" aria-live="polite" class="sr-only"></p>
+        <p data-aktualisieren-target="hinweis" hidden role="alert" class="mb-6 rounded border-l-8 border-kalk bg-kalk-hell px-4 py-3 font-medium text-kalk">
+            Die Sitzung ist abgelaufen. <a href="{{ path('app_anmelden') }}" class="underline">Bitte neu anmelden.</a>
+        </p>
+        <p data-aktualisieren-target="stoerung" hidden role="status" class="mb-6 rounded border-l-8 border-kalk bg-kalk-hell px-4 py-3 font-medium text-kalk">
+            Die Verbindung ist gestört. Die Anzeige kann veraltet sein.
+        </p>
+        {% include 'dashboard/_maschinen.html.twig' %}
+    </div>
+{% endblock %}

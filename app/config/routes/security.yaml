@@ -1,0 +1,5 @@
+# yaml-language-server: $schema=../../vendor/symfony/routing/Loader/schema/routing.schema.json
+# Nur POST. Einen Controller braucht die Route nicht, die Firewall "main" fängt den Aufruf ab.
+app_abmelden:
+    path: /abmelden
+    methods: [POST]

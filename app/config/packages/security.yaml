@@ -1,0 +1,50 @@
+# yaml-language-server: $schema=../schema.json
+security:
+    # Beide Benutzer teilen sich ein Passwort, dessen Hash aus der Umgebung kommt (KAFFEE_PASSWORT_HASH).
+    password_hashers:
+        Symfony\Component\Security\Core\User\PasswordAuthenticatedUserInterface: 'auto'
+
+    providers:
+        kaffee_benutzer:
+            memory:
+                users:
+                    kaffeetrinker:
+                        password: '%env(KAFFEE_PASSWORT_HASH)%'
+                        roles: ['ROLE_KAFFEETRINKER']
+                    barista:
+                        password: '%env(KAFFEE_PASSWORT_HASH)%'
+                        roles: ['ROLE_BARISTA']
+
+    role_hierarchy:
+        ROLE_BARISTA: ROLE_KAFFEETRINKER
+
+    firewalls:
+        dev:
+            # Ensure dev tools and static assets are always allowed
+            pattern: ^/(_profiler(/|$)|(_wdt|assets|build)/)
+            security: false
+        betrieb:
+            # Prüfpunkte für den Betrieb: weder Anmeldung noch Sitzung noch Cookie
+            pattern: ^/(gesundheit|lebt)$
+            security: false
+        main:
+            lazy: true
+            provider: kaffee_benutzer
+            user_checker_on_refresh: true
+            form_login:
+                login_path: app_anmelden
+                check_path: app_anmelden
+                default_target_path: app_dashboard
+                # Das Dashboard ist die einzige Seite; ein gemerktes Ziel wäre nur das Kachelfragment /maschinen.
+                always_use_default_target_path: true
+                enable_csrf: true
+            login_throttling:
+                max_attempts: 5
+            logout:
+                path: app_abmelden
+                enable_csrf: true
+                target: app_anmelden
+
+    access_control:
+        - { path: ^/anmelden$, roles: PUBLIC_ACCESS }
+        - { path: ^/, roles: ROLE_KAFFEETRINKER }

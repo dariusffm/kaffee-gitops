@@ -20,6 +20,9 @@
         <!-- Testwerte für die Wegwerf-Datenbank (Docker-Netz kaffee-test-*), keine echten Zugangsdaten -->
         <env name="APP_SECRET" value="nur-fuer-tests-kein-geheimnis" />
         <env name="DATABASE_URL" value="postgresql://kaffee_test:nur-fuer-tests@kaffee-test-db:5432/kaffee_test?serverVersion=18&amp;charset=utf8" />
+        <env name="DEFAULT_URI" value="http://localhost" />
+        <!-- bcrypt-Hash des Testpassworts "test-passwort-nur-fuer-tests" (tests/Kaffeebetrieb/UI/OberflaechenTestCase.php) -->
+        <env name="KAFFEE_PASSWORT_HASH" value="$2y$04$HHO7bag9SBSx3dtUulCvSeP57jUmDkaYDy8cIk9DB5bNrqAekqfAW" />
     </php>
 
     <testsuites>

@@ -31,6 +31,12 @@ BILD_ID="$(docker build -q --target test .)"
 NUTZER="$(id -u):$(id -g)"
 docker run --rm --user "$NUTZER" -e COMPOSER_HOME=/tmp/composer \
     -v "$PWD":/app -w /app "$BILD_ID" composer install --no-interaction --no-progress --no-scripts >/dev/null
+# base.html.twig bindet die JavaScript-Pakete ein; ohne assets/vendor/ (nicht im Repo) antwortet jede Seite mit 500.
+# Der Befehl braucht keine Datenbank, die App nur gesetzte Umgebungswerte.
+docker run --rm --user "$NUTZER" -e APP_ENV=test -e APP_SECRET=nur-fuer-tests-kein-geheimnis \
+    -e DEFAULT_URI=http://localhost -e DATABASE_URL="postgresql://unbenutzt@localhost/unbenutzt?serverVersion=18" \
+    -e KAFFEE_PASSWORT_HASH=unbenutzt \
+    -v "$PWD":/app -w /app "$BILD_ID" php bin/console importmap:install >/dev/null
 NETZ_ID="$(docker network create --label "$LABEL" "$NETZ")"
 # Die Zugangsdaten sind Testwerte der Wegwerf-DB und stehen so auch in phpunit.dist.xml.
 # Der Netzwerk-Alias kaffee-test-db ist der Hostname aus phpunit.dist.xml; er gilt nur in diesem Lauf-Netz.

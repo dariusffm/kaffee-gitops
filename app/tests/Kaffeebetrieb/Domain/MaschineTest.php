@@ -104,6 +104,38 @@ final class MaschineTest extends TestCase
         self::assertSame(80, $maschine->wasser()->milliliter);
     }
 
+    public function test_S34_eine_bereite_maschine_nennt_den_grund_nur_fuer_getraenke_die_nicht_reichen(): void
+    {
+        $maschine = $this->maschine(tankMl: 200);
+        $this->bruehen($maschine, Getraenk::Espresso);
+        $this->bruehen($maschine, Getraenk::Espresso);
+
+        self::assertSame(Zustand::Bereit, $maschine->zustand());
+        self::assertNull($maschine->bezugsHindernis(Getraenk::Espresso));
+        self::assertSame('Zu wenig Wasser für Kaffee', $maschine->bezugsHindernis(Getraenk::Kaffee)?->getMessage());
+        self::assertSame('Zu wenig Wasser für Cappuccino', $maschine->bezugsHindernis(Getraenk::Cappuccino)?->getMessage());
+    }
+
+    public function test_S34_zu_wenig_bohnen_fuer_ein_getraenk_ist_ein_hindernis_fuer_genau_dieses(): void
+    {
+        $maschine = $this->maschine(behaelterG: 19);
+        $this->bruehen($maschine, Getraenk::Espresso);
+
+        self::assertNull($maschine->bezugsHindernis(Getraenk::Espresso));
+        self::assertNull($maschine->bezugsHindernis(Getraenk::Cappuccino));
+        self::assertSame('Zu wenig Bohnen für Kaffee', $maschine->bezugsHindernis(Getraenk::Kaffee)?->getMessage());
+    }
+
+    public function test_S34_bei_erreichter_entkalkungsgrenze_ist_jedes_getraenk_behindert(): void
+    {
+        $maschine = $this->maschine(grenze: 1);
+        $this->bruehen($maschine, Getraenk::Espresso);
+
+        foreach (Getraenk::cases() as $getraenk) {
+            self::assertSame('Bitte entkalken', $maschine->bezugsHindernis($getraenk)?->getMessage());
+        }
+    }
+
     public function test_S6_zu_wenig_bohnen_fuer_kaffee_lehnt_ab_und_aendert_nichts(): void
     {
         $maschine = $this->maschine(behaelterG: 12);

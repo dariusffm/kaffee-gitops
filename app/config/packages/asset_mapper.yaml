@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../schema.json
+asset_mapper:
+    # The paths to make available to the asset mapper.
+    paths:
+        - assets/
+    metadata_dir: '%kernel.project_dir%/var/assets'
+    minimum_release_age: 604800
+
+when@test:
+    asset_mapper:
+        # Die Tests bauen kein Tailwind; ohne gebaute Datei bleibt `@import "tailwindcss"` unaufgelöst.
+        missing_import_mode: ignore

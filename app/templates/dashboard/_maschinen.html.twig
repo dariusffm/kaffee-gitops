@@ -1,0 +1,101 @@
+{% set zustaende = {
+    'bereit': 'Bereit',
+    'wasser-leer': 'Wasser leer',
+    'bohnen-leer': 'Bohnen leer',
+    'bitte-entkalken': 'Bitte entkalken',
+} %}
+<turbo-frame id="maschinen" data-aktualisieren-target="rahmen">
+    {% if maschinen is empty %}
+        <div data-leer class="rounded border border-dashed border-gedaempft p-8 text-center">
+            <p class="font-serif text-xl">Noch keine Maschine eingerichtet.</p>
+            <p class="mt-2 text-gedaempft">Lege die Startdaten an mit <code class="rounded bg-linie text-tinte px-1.5 py-0.5">bin/console kaffee:startdaten</code>, dann erscheinen Flur und Küche hier.</p>
+        </div>
+    {% else %}
+        <div class="grid gap-6 lg:grid-cols-2">
+            {% for m in maschinen %}
+                {% set zustand = m.zustand.value %}
+                <article data-maschine="{{ m.kennung }}" data-zustand="{{ zustand }}" aria-labelledby="maschine-{{ m.kennung }}-name"
+                         class="rounded border border-linie border-l-8 bg-flaeche p-5 shadow-sm {{ {
+                             'bereit': 'border-l-bereit',
+                             'wasser-leer': 'border-l-wasser',
+                             'bohnen-leer': 'border-l-bohne',
+                             'bitte-entkalken': 'border-l-kalk',
+                         }[zustand] }}">
+                    <header class="flex flex-wrap items-baseline justify-between gap-2">
+                        <h2 id="maschine-{{ m.kennung }}-name" class="font-serif text-2xl">{{ m.name }}</h2>
+                        <p data-zustandstext class="rounded px-2.5 py-1 text-sm font-semibold {{ {
+                            'bereit': 'bg-bereit-hell text-bereit',
+                            'wasser-leer': 'bg-wasser-hell text-wasser',
+                            'bohnen-leer': 'bg-bohne-hell text-bohne',
+                            'bitte-entkalken': 'bg-kalk-hell text-kalk',
+                        }[zustand] }}">{{ zustaende[zustand] }}</p>
+                    </header>
+
+                    <div class="mt-5 space-y-4">
+                        <div data-fuellstand="wasser">
+                            <p class="flex justify-between text-sm"><span class="font-semibold">Wasser</span><span class="tabular-nums">{{ m.wasser }} von {{ m.wasserMaximum }} ml</span></p>
+                            <div class="messglas mt-1" role="meter" aria-label="Wasserstand" aria-valuemin="0" aria-valuemax="{{ m.wasserMaximum }}" aria-valuenow="{{ m.wasser }}" aria-valuetext="{{ m.wasser }} von {{ m.wasserMaximum }} ml"><span class="bg-wasser" style="width: {{ (m.wasser * 100 / m.wasserMaximum)|round }}%"></span></div>
+                        </div>
+                        <div data-fuellstand="bohnen">
+                            <p class="flex justify-between text-sm"><span class="font-semibold">Bohnen</span><span class="tabular-nums">{{ m.bohnen }} von {{ m.bohnenMaximum }} g</span></p>
+                            <div class="messglas mt-1" role="meter" aria-label="Bohnenstand" aria-valuemin="0" aria-valuemax="{{ m.bohnenMaximum }}" aria-valuenow="{{ m.bohnen }}" aria-valuetext="{{ m.bohnen }} von {{ m.bohnenMaximum }} g"><span class="bg-bohne" style="width: {{ (m.bohnen * 100 / m.bohnenMaximum)|round }}%"></span></div>
+                        </div>
+                        <div data-bezuege>
+                            <p class="text-sm"><span class="tabular-nums font-semibold">{{ m.bezuege }} von {{ m.entkalkungsgrenze }}</span> Bezügen seit dem Entkalken</p>
+                            <div class="messglas mt-1" role="meter" aria-label="Bezüge seit dem Entkalken" aria-valuemin="0" aria-valuemax="{{ m.entkalkungsgrenze }}" aria-valuenow="{{ m.bezuege }}" aria-valuetext="{{ m.bezuege }} von {{ m.entkalkungsgrenze }} Bezügen"><span class="bg-kalk" style="width: {{ min(m.bezuege * 100 / m.entkalkungsgrenze, 100)|round }}%"></span></div>
+                        </div>
+                    </div>
+
+                    <form method="post" action="{{ path('app_bruehen', {kennung: m.kennung}) }}" data-turbo-frame="_top"
+                          data-controller="sperren" data-action="submit->sperren#sperren turbo:submit-end->sperren#beendet" class="mt-6">
+                        <input type="hidden" name="_token" value="{{ csrf_token('bruehen') }}" data-controller="csrf-protection">
+                        <fieldset class="grid grid-cols-3 gap-2">
+                            <legend class="sr-only">Getränk wählen für {{ m.name }}</legend>
+                            {% for auswahl in m.getraenke %}
+                                {% if auswahl.moeglich %}
+                                    <button type="submit" name="getraenk" value="{{ auswahl.getraenk.value }}" class="knopf">{{ auswahl.getraenk.value }}</button>
+                                {% else %}
+                                    <button type="submit" name="getraenk" value="{{ auswahl.getraenk.value }}" class="knopf" disabled data-gesperrt="ja"
+                                            title="{{ auswahl.grund }}" aria-describedby="maschine-{{ m.kennung }}-{{ auswahl.getraenk.value|lower }}-grund">{{ auswahl.getraenk.value }}</button>
+                                {% endif %}
+                            {% endfor %}
+                        </fieldset>
+                        {# Ist die ganze Maschine nicht bereit, steht der Grund schon sichtbar im Zustand. #}
+                        {% for auswahl in m.getraenke|filter(auswahl => not auswahl.moeglich) %}
+                            <p id="maschine-{{ m.kennung }}-{{ auswahl.getraenk.value|lower }}-grund" class="{{ zustand == 'bereit' ? 'mt-2 text-sm text-gedaempft' : 'sr-only' }}">{{ auswahl.grund }}</p>
+                        {% endfor %}
+                    </form>
+
+                    {% if is_granted('ROLE_BARISTA') %}
+                        <div data-wartung role="group" aria-label="Wartung {{ m.name }}" class="mt-4 flex flex-wrap gap-2 border-t border-linie pt-4">
+                            <p class="w-full text-sm font-semibold" aria-hidden="true">Wartung</p>
+                            {% for aktion, beschriftung in {'wasser': 'Wasser nachfüllen', 'bohnen': 'Bohnen nachfüllen', 'entkalken': 'Entkalken'} %}
+                                <form method="post" action="{{ path('app_wartung', {kennung: m.kennung, aktion: aktion}) }}" data-turbo-frame="_top"
+                                      data-controller="sperren" data-action="submit->sperren#sperren turbo:submit-end->sperren#beendet">
+                                    <input type="hidden" name="_token" value="{{ csrf_token('wartung') }}" data-controller="csrf-protection">
+                                    <button type="submit" class="knopf knopf-leise{% if (aktion == 'wasser' and zustand == 'wasser-leer') or (aktion == 'bohnen' and zustand == 'bohnen-leer') or (aktion == 'entkalken' and zustand == 'bitte-entkalken') %} knopf-faellig{% endif %}">{{ beschriftung }}</button>
+                                </form>
+                            {% endfor %}
+                        </div>
+                    {% endif %}
+
+                    <section class="mt-5 border-t border-linie pt-4" aria-labelledby="maschine-{{ m.kennung }}-verlauf">
+                        <h3 id="maschine-{{ m.kennung }}-verlauf" class="text-sm font-semibold">Letzte Bezüge</h3>
+                        {% if verlaeufe[m.kennung] is empty %}
+                            <p class="mt-2 text-sm text-gedaempft">Noch kein Bezug.</p>
+                        {% else %}
+                            <ol data-verlauf class="mt-2 divide-y divide-linie text-sm">
+                                {% for eintrag in verlaeufe[m.kennung] %}
+                                    <li class="flex flex-wrap items-baseline justify-between gap-x-3 py-1.5">
+                                        <span><span class="font-semibold">{{ eintrag.getraenk.value }}</span> · {{ eintrag.bezogenVon }}</span>
+                                        <time datetime="{{ eintrag.bezogenAm|date('c', false) }}" class="tabular-nums text-gedaempft">{{ eintrag.bezogenAm|date('d.m. H:i', false) }}</time>
+                                    </li>
+                                {% endfor %}
+                            </ol>
+                        {% endif %}
+                    </section>
+                </article>
+            {% endfor %}
+        </div>
+    {% endif %}
+</turbo-frame>

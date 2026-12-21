@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Kaffeebetrieb\Application\Abfragen;
 
+use App\Kaffeebetrieb\Domain\Getraenk;
 use App\Kaffeebetrieb\Domain\Maschine;
 use App\Kaffeebetrieb\Domain\MaschinenRepository;
 
@@ -31,6 +32,10 @@ final readonly class DashboardAbfrage
             $maschine->bezuege(),
             $maschine->entkalkungsgrenze()->bezuege,
             $maschine->zustand(),
+            array_map(
+                static fn (Getraenk $getraenk): GetraenkAuswahl => new GetraenkAuswahl($getraenk, $maschine->bezugsHindernis($getraenk)?->getMessage()),
+                Getraenk::cases(),
+            ),
         );
     }
 }

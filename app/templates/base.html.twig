@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="de">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>{% block title %}Kaffeebetrieb{% endblock %}</title>
+        <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><rect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%2317262b%22/><path d=%22M8 12h13v7a5 5 0 0 1-5 5h-3a5 5 0 0 1-5-5zM21 14h2a3 3 0 0 1 0 6h-2%22 fill=%22none%22 stroke=%22%23e6eeea%22 stroke-width=%222%22/></svg>">
+        {% block javascripts %}{{ importmap('app') }}{% endblock %}
+    </head>
+    <body class="min-h-screen flex flex-col">
+        <a href="#inhalt" class="sr-only focus:not-sr-only focus:absolute focus:z-10 focus:m-2 focus:rounded focus:bg-flaeche focus:p-3">Zum Inhalt springen</a>
+        <header class="bg-tafel text-tafel-text">
+            <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+                <a href="{{ path('app_dashboard') }}" class="font-serif text-xl tracking-wide">Kaffeebetrieb</a>
+                {% if app.user %}
+                    <form method="post" action="{{ path('app_abmelden') }}" data-turbo="false" class="flex items-center gap-3 text-sm">
+                        <span><span class="sr-only">Angemeldet als </span>{{ app.user.userIdentifier }}</span>
+                        <input type="hidden" name="_csrf_token" value="{{ csrf_token('logout') }}" data-controller="csrf-protection">
+                        <button type="submit" class="rounded border-2 border-tafel-text/60 px-3 py-1.5 font-semibold hover:bg-tafel-text hover:text-tafel">Abmelden</button>
+                    </form>
+                {% endif %}
+            </div>
+        </header>
+
+        <main id="inhalt" class="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6">
+            {% for art in ['erfolg', 'fehler'] %}
+                {% for meldung in app.flashes(art) %}
+                    <p data-meldung="{{ art }}" role="{{ art == 'fehler' ? 'alert' : 'status' }}"
+                       class="mb-6 rounded border-l-8 px-4 py-3 font-medium {{ art == 'fehler' ? 'border-fehler bg-fehler-hell text-fehler' : 'border-bereit bg-bereit-hell text-bereit' }}">{{ meldung }}</p>
+                {% endfor %}
+            {% endfor %}
+            {% block body %}{% endblock %}
+        </main>
+
+        <footer class="border-t border-linie py-5 text-sm text-gedaempft">
+            <p class="mx-auto max-w-6xl px-4 sm:px-6">Bei Fragen zur Serie „Pipeline trifft Argo CD“ erreichst du mich über mein <a href="https://www.linkedin.com/in/darius-pauly/" rel="noopener noreferrer" class="font-semibold text-tinte underline underline-offset-2">LinkedIn-Profil</a>.</p>
+        </footer>
+    </body>
+</html>
