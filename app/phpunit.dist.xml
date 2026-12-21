@@ -15,6 +15,11 @@
         <ini name="error_reporting" value="-1" />
         <server name="APP_ENV" value="test" force="true" />
         <server name="SHELL_VERBOSITY" value="-1" />
+        <server name="KERNEL_CLASS" value="App\Kernel" />
+
+        <!-- Testwerte für die Wegwerf-Datenbank (Docker-Netz kaffee-test-*), keine echten Zugangsdaten -->
+        <env name="APP_SECRET" value="nur-fuer-tests-kein-geheimnis" />
+        <env name="DATABASE_URL" value="postgresql://kaffee_test:nur-fuer-tests@kaffee-test-db:5432/kaffee_test?serverVersion=18&amp;charset=utf8" />
     </php>
 
     <testsuites>
@@ -33,6 +38,8 @@
         </include>
 
         <deprecationTrigger>
+            <method>Doctrine\Deprecations\Deprecation::trigger</method>
+            <method>Doctrine\Deprecations\Deprecation::delegateTriggerToBackend</method>
             <function>trigger_deprecation</function>
         </deprecationTrigger>
     </source>

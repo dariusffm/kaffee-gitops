@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<doctrine-mapping xmlns="http://doctrine-project.org/schemas/orm/doctrine-mapping"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="http://doctrine-project.org/schemas/orm/doctrine-mapping https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
+    <entity name="App\Kaffeebetrieb\Domain\Maschine" table="maschine">
+        <id name="kennung" type="maschinen_kennung" length="40"/>
+        <field name="name" type="string" length="100"/>
+        <field name="tankMaximum" type="wassermenge"/>
+        <field name="behaelterMaximum" type="bohnenmenge"/>
+        <field name="entkalkungsgrenze" type="entkalkungsgrenze"/>
+        <field name="wasser" type="wassermenge"/>
+        <field name="bohnen" type="bohnenmenge"/>
+        <field name="bezuege" type="integer"/>
+        <field name="version" type="integer" version="true"/>
+    </entity>
+</doctrine-mapping>

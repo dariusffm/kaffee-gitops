@@ -1,0 +1,41 @@
+# yaml-language-server: $schema=../schema.json
+doctrine:
+    dbal:
+        url: '%env(DATABASE_URL)%'
+        server_version: '18'
+        # verlauf (reines DBAL-Lesemodell) und die Migrations-Tabelle gehören nicht zur Mapping-Prüfung
+        schema_filter: '~^(?!verlauf$|doctrine_migration_versions$)~'
+        profiling_collect_backtrace: '%kernel.debug%'
+        types:
+            maschinen_kennung: App\Kaffeebetrieb\Infrastructure\Doctrine\Type\MaschinenKennungType
+            wassermenge: App\Kaffeebetrieb\Infrastructure\Doctrine\Type\WassermengeType
+            bohnenmenge: App\Kaffeebetrieb\Infrastructure\Doctrine\Type\BohnenmengeType
+            entkalkungsgrenze: App\Kaffeebetrieb\Infrastructure\Doctrine\Type\EntkalkungsgrenzeType
+    orm:
+        validate_xml_mapping: true
+        naming_strategy: doctrine.orm.naming_strategy.underscore
+        identity_generation_preferences:
+            Doctrine\DBAL\Platforms\PostgreSQLPlatform: identity
+        auto_mapping: false
+        mappings:
+            Domain:
+                type: xml
+                is_bundle: false
+                dir: '%kernel.project_dir%/src/Kaffeebetrieb/Infrastructure/Doctrine/Mapping'
+                prefix: 'App\Kaffeebetrieb\Domain'
+
+when@prod:
+    doctrine:
+        orm:
+            query_cache_driver:
+                pool: doctrine.system_cache_pool
+            result_cache_driver:
+                pool: doctrine.result_cache_pool
+
+    framework:
+        cache:
+            pools:
+                doctrine.result_cache_pool:
+                    adapter: cache.app
+                doctrine.system_cache_pool:
+                    adapter: cache.system

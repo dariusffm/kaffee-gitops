@@ -48,7 +48,7 @@ So gehört es auf keinen echten Server.
 ## Was steckt drin?
 
 ```
-app/        Die Kaffee-App (Symfony 8.2, PHP 8.5), Domäne mit Tests
+app/        Die Kaffee-App (Symfony 8.2, PHP 8.5, Doctrine, PostgreSQL 18), DDD mit Tests
 werkzeug/   Werkzeug-Container mit talosctl, kubectl, Terraform und dem Befehl „kaffee“
 cluster/    Talos-Patches, Forgejo-Runner (Cluster 1), Argo CD (Cluster 2)
 compose.yaml  Registry, Forgejo und der Werkzeug-Container
@@ -60,6 +60,21 @@ daten/      Alles Lokale: Images, Forgejo, Datenbank, Zugänge (gitignored)
 - Forgejo mit Actions-Runner im Cluster: Die Pipeline läuft lokal, ohne Cloud-Konto.
 - Eine Registry, die ihre Images unter `daten/registry` ablegt.
 - Versionen sind fest, damit jeder Teil der Serie in einem Jahr noch genauso läuft.
+
+### Die App und ihre Tests
+
+Die App folgt Domain-Driven Design. Unter `app/src/Kaffeebetrieb/` liegen vier Schichten:
+`Domain` (die Kaffeemaschine und ihre Regeln, reines PHP), `Application` (ein Befehl je
+Anwendungsfall, Abfragen für die Anzeige), `Infrastructure` (Doctrine und PostgreSQL) und
+später `UI`. Ein Architekturtest wacht darüber, dass die Domäne kein Framework kennt.
+
+Alle Tests laufen gegen eine Wegwerf-Datenbank in Docker, die danach wieder verschwindet.
+Für `composer install` braucht es heute noch PHP 8.5 und Composer auf dem Rechner; ab Teil 1
+übernimmt das die Pipeline.
+
+```bash
+cd app && composer install && sh tests/integrationstests.sh
+```
 
 ## Die Serie
 
