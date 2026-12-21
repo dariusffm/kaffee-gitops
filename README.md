@@ -69,11 +69,10 @@ Anwendungsfall, Abfragen für die Anzeige), `Infrastructure` (Doctrine und Postg
 später `UI`. Ein Architekturtest wacht darüber, dass die Domäne kein Framework kennt.
 
 Alle Tests laufen gegen eine Wegwerf-Datenbank in Docker, die danach wieder verschwindet.
-Für `composer install` braucht es heute noch PHP 8.5 und Composer auf dem Rechner; ab Teil 1
-übernimmt das die Pipeline.
+PHP und Composer stecken im Test-Image, auf dem Rechner braucht es auch hier nur Docker:
 
 ```bash
-cd app && composer install && sh tests/integrationstests.sh
+cd app && sh tests/integrationstests.sh
 ```
 
 ## Die Serie

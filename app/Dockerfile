@@ -8,7 +8,10 @@ RUN apk add --no-cache libpq \
 
 WORKDIR /app
 
-# Stage "test": der Quelltext samt vendor/ wird beim Lauf eingehängt (siehe tests/integrationstests.sh).
+# Stage "test": der Quelltext wird beim Lauf eingehängt (siehe tests/integrationstests.sh).
+# Composer steckt im Image, damit auf dem Rechner nur Docker nötig ist.
 FROM basis AS test
+
+COPY --from=composer:2.11.4 /usr/bin/composer /usr/local/bin/composer
 
 CMD ["vendor/bin/phpunit"]

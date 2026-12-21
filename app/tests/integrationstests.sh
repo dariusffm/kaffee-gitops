@@ -1,7 +1,7 @@
 #!/bin/sh
 # Startet alle Tests (Unit + Integration) gegen eine Wegwerf-PostgreSQL-18 in Docker.
 # Aufruf aus app/:  sh tests/integrationstests.sh [phpunit-Argumente]
-# Voraussetzung: vendor/ ist installiert (composer install).
+# Voraussetzung: nur Docker. composer install läuft im Test-Image.
 set -eu
 
 # Jeder Lauf bekommt eigene, zufällige Namen; so zerstören sich parallele Läufe nicht gegenseitig,
@@ -26,6 +26,11 @@ trap cleanup EXIT
 
 # Die Image-ID statt eines festen Tags: ein paralleler Build kann sie nicht überschreiben.
 BILD_ID="$(docker build -q --target test .)"
+# Mit der eigenen Benutzer-ID, damit vendor/ und var/ unter Linux nicht root gehören.
+# --no-scripts: cache:clear bräuchte die App-Umgebungswerte; PHPUnit baut den Kernel ohnehin selbst.
+NUTZER="$(id -u):$(id -g)"
+docker run --rm --user "$NUTZER" -e COMPOSER_HOME=/tmp/composer \
+    -v "$PWD":/app -w /app "$BILD_ID" composer install --no-interaction --no-progress --no-scripts >/dev/null
 NETZ_ID="$(docker network create --label "$LABEL" "$NETZ")"
 # Die Zugangsdaten sind Testwerte der Wegwerf-DB und stehen so auch in phpunit.dist.xml.
 # Der Netzwerk-Alias kaffee-test-db ist der Hostname aus phpunit.dist.xml; er gilt nur in diesem Lauf-Netz.
@@ -46,5 +51,5 @@ until docker exec "$DB_ID" pg_isready -h 127.0.0.1 -U kaffee_test -d kaffee_test
 done
 
 # KAFFEE_WEGWERF_DATENBANK=ja gibt den Tests frei, das Schema zu löschen; nur dieses Skript setzt es.
-docker run --rm --label "$LABEL" --network "$NETZ" -e KAFFEE_WEGWERF_DATENBANK=ja \
+docker run --rm --user "$NUTZER" --label "$LABEL" --network "$NETZ" -e KAFFEE_WEGWERF_DATENBANK=ja \
     -v "$PWD":/app -w /app "$BILD_ID" vendor/bin/phpunit "$@"
