@@ -1,0 +1,92 @@
+# Der Pipeline-Runner im Cluster kaffee-bau.
+# Er holt Jobs bei Forgejo ab und baut Images in einem eigenen Docker (DinD) im selben Pod.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ci
+  labels:
+    # DinD braucht einen privilegierten Container. Die Ausnahme gilt nur in diesem Namespace,
+    # die App im Namespace kaffee-test bleibt bei "restricted".
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/warn: privileged
+    pod-security.kubernetes.io/audit: privileged
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runner
+  namespace: ci
+spec:
+  replicas: 1
+  # Nie zwei Runner gleichzeitig mit derselben Kennung.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: runner
+  template:
+    metadata:
+      labels:
+        app: runner
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        # Der Runner läuft als Benutzer 1000; über die Gruppe darf er Token und Konfiguration lesen.
+        fsGroup: 1000
+      containers:
+        - name: runner
+          image: code.forgejo.org/forgejo/runner:13.3.0
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              until nc -z localhost 2376; do echo "warte auf Docker ..."; sleep 3; done
+              exec forgejo-runner --config /zugang/config.yml daemon
+          workingDir: /data
+          env:
+            - name: DOCKER_HOST
+              value: tcp://localhost:2376
+            - name: DOCKER_TLS_VERIFY
+              value: "1"
+            - name: DOCKER_CERT_PATH
+              value: /certs/client
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            seccompProfile: { type: RuntimeDefault }
+          volumeMounts:
+            - { name: zugang, mountPath: /zugang, readOnly: true }
+            - { name: docker-certs, mountPath: /certs, readOnly: true }
+            - { name: data, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+        - name: docker
+          image: docker:29.10.2-dind
+          args:
+            # Unsere Registry spricht im Cluster-Netz nur HTTP.
+            - --insecure-registry=registry.kaffee.test:5000
+          env:
+            - name: DOCKER_TLS_CERTDIR
+              value: /certs
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 1536Mi }
+          securityContext:
+            # Der Preis für Docker im Pod. Teil 5 und 9 kommen darauf zurück.
+            privileged: true
+          volumeMounts:
+            - { name: docker-certs, mountPath: /certs }
+            - { name: docker-daten, mountPath: /var/lib/docker }
+      volumes:
+        - name: zugang
+          secret:
+            secretName: runner-zugang
+            defaultMode: 0440
+        - { name: docker-certs, emptyDir: {} }
+        # Obergrenze, damit volle Build-Caches nicht die Platte des Knotens füllen.
+        - { name: docker-daten, emptyDir: { sizeLimit: 8Gi } }
+        - { name: data, emptyDir: {} }
+        - { name: tmp, emptyDir: {} }

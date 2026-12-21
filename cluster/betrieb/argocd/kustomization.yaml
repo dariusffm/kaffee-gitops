@@ -1,0 +1,27 @@
+# Argo CD im Cluster kaffee-betrieb, Version v3.6.7.
+# Fest über den Commit, auf den der Tag zeigt: Tags lassen sich verschieben, Commits nicht.
+# Anwenden mit: kubectl apply --server-side -k cluster/betrieb/argocd
+# (--server-side, weil die CRDs für normales apply zu große Annotationen hätten.)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: argocd
+resources:
+  - namespace.yaml
+  - https://raw.githubusercontent.com/argoproj/argo-cd/803c55c4f03d8800ec228b9c24dd302c23df2ec1/manifests/install.yaml
+# Oberfläche von außen: NodePort 30443, talosctl legt ihn auf https://127.0.0.1:3443.
+# JSON-Patch statt Strategic Merge: Der Merge verwarf nodePort (getestet 21.12.).
+# "test" bricht ab, falls Argo CD die Reihenfolge der Ports einmal ändert.
+patches:
+  - target:
+      kind: Service
+      name: argocd-server
+    patch: |-
+      - op: replace
+        path: /spec/type
+        value: NodePort
+      - op: test
+        path: /spec/ports/1/name
+        value: https
+      - op: add
+        path: /spec/ports/1/nodePort
+        value: 30443

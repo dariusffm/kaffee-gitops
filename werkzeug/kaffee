@@ -1,0 +1,438 @@
+#!/usr/bin/env bash
+# kaffee – startet die Demo-Umgebung der Serie „Pipeline trifft Argo CD“.
+#
+#   docker compose run --rm kaffee bau          Cluster 1: Pipeline + Testumgebung
+#   docker compose run --rm kaffee betrieb      Cluster 2: Argo CD + Betrieb
+#   docker compose run --rm kaffee status       Was läuft gerade?
+#   docker compose run --rm kaffee aufraeumen   Beide Cluster entfernen (daten/ bleibt)
+#
+# Es läuft immer nur ein Cluster, damit der Rechner nicht im RAM versinkt.
+# Alles, was liegen bleiben soll, steht unter daten/ (gitignored).
+set -euo pipefail
+# Fehler auch innerhalb von $( ... ) abbrechen lassen, nicht still weiterlaufen.
+shopt -s inherit_errexit
+umask 077
+cd /repo
+
+BAU=kaffee-bau
+BETRIEB=kaffee-betrieb
+FORGEJO=http://127.0.0.1:3080
+ZUGANG=/repo/daten/zugang
+REPO=kaffeemaschine
+
+# Pfad des Repos auf dem Rechner (für Mounts, die Docker selbst anlegt).
+PFAD=${KAFFEE_PFAD:-}
+# Ein Passwort für Forgejo (barista) und Argo CD (admin), gesetzt in compose.yaml.
+# Einfach, weil alle Oberflächen nur auf 127.0.0.1 hängen. So nie auf einem echten Server.
+PASSWORT=${KAFFEE_PASSWORT:-kaffee-demo}
+
+melde() { printf '\n☕ %s\n' "$*"; }
+fehler() { printf '\n✗ %s\n' "$*" >&2; exit 1; }
+
+# ---------------------------------------------------------------- Vorbereitung
+
+vorbereiten() {
+  mkdir -p daten/home daten/registry daten/datenbank "$ZUGANG"
+  chmod 700 "$ZUGANG"
+  # Forgejo verlangt mindestens 8 Zeichen. Nur einfache Zeichen, weil das Passwort in der
+  # curl-Konfiguration in Anführungszeichen steht ("" oder \ würden sie aufbrechen).
+  [ "${#PASSWORT}" -ge 8 ] || fehler "KAFFEE_PASSWORT braucht mindestens 8 Zeichen."
+  [[ $PASSWORT =~ ^[A-Za-z0-9._@%+=-]+$ ]] \
+    || fehler "KAFFEE_PASSWORT darf nur Buchstaben, Ziffern und . _ @ % + = - enthalten."
+  # Git im Container: Das Repo gehört dem Benutzer auf dem Rechner, nicht root.
+  local sicher
+  sicher=$(git config --global --get-all safe.directory || true)
+  grep -qx /repo <<<"$sicher" || git config --global --add safe.directory /repo
+}
+
+# ---------------------------------------------------------------- Cluster
+
+knoten() { echo "$1-controlplane-1"; }
+
+# Nur Container, die talosctl für genau diesen Cluster angelegt hat (Label), nicht bloß gleich heißen.
+talos_knoten() { docker ps -aq --filter "label=talos.cluster.name=$1" --filter "name=^$(knoten "$1")\$" "${@:2}"; }
+laeuft() { [ -n "$(talos_knoten "$1" --filter status=running)" ]; }
+gibt_es() { [ -n "$(talos_knoten "$1")" ]; }
+
+# Reste eines abgebrochenen "talosctl cluster create" entfernen (destroy findet sie nicht).
+reste_entfernen() {
+  local name=$1 c netz
+  # -v: auch die anonymen Volumes der Knoten (/var, /system/state, /opt), sonst bleiben sie liegen.
+  # Nur Knoten, die talosctl selbst markiert hat, nicht jeden Container mit ähnlichem Namen.
+  docker ps -aq --filter "label=talos.owned=true" --filter "label=talos.cluster.name=$name" \
+    | xargs -r docker rm -f -v >/dev/null
+  # Dasselbe für das Netz: nur das von talosctl markierte.
+  netz=$(docker network ls -q --filter "label=talos.cluster.name=$name" --filter "name=^$name\$")
+  [ -n "$netz" ] || return 0
+  # Das Netz lässt sich erst löschen, wenn Registry und Forgejo nicht mehr darin hängen.
+  for c in kaffee-registry kaffee-forgejo; do
+    docker network disconnect "$netz" "$c" >/dev/null 2>&1 || true
+  done
+  docker network rm "$netz" >/dev/null 2>&1 || true
+  rm -rf "/repo/daten/home/.talos/clusters/$name"
+}
+
+kontext_entfernen() {
+  local name=$1 k
+  for k in "$name" "$name-1" "$name-2"; do
+    kubectl config delete-context "admin@$k" >/dev/null 2>&1 || true
+    kubectl config delete-cluster "$k" >/dev/null 2>&1 || true
+    kubectl config delete-user "admin@$k" >/dev/null 2>&1 || true
+    talosctl config remove "$k" --noconfirm >/dev/null 2>&1 || true
+  done
+}
+
+cluster_runter() {
+  local name=$1
+  if laeuft "$name"; then
+    melde "Halte $name an (Talos fährt sauber herunter, bis zu 60 s) ..."
+    docker stop -t 60 "$(knoten "$name")" >/dev/null
+  fi
+}
+
+# cluster_hoch <name> <subnetz> [weitere talosctl-Optionen]
+cluster_hoch() {
+  local name=$1 netz=$2 kontexte i; shift 2
+  kontexte=$(kubectl config get-contexts -o name 2>/dev/null || true)
+  # Container ohne Kontext = Rest eines abgebrochenen Anlegens: wegräumen und neu anlegen.
+  if gibt_es "$name" && ! grep -qx "admin@$name" <<<"$kontexte"; then
+    melde "$name ist nur halb angelegt, räume auf ..."
+    reste_entfernen "$name"
+  fi
+  if gibt_es "$name"; then
+    laeuft "$name" || { melde "Starte $name ..."; docker start "$(knoten "$name")" >/dev/null; }
+  else
+    melde "Lege $name an (dauert beim ersten Mal 1–2 Minuten) ..."
+    reste_entfernen "$name"
+    kontext_entfernen "$name"
+    talosctl cluster create docker --name "$name" --workers 0 --subnet "$netz" \
+      --memory-controlplanes 2GiB --host-ip 127.0.0.1 \
+      --config-patch @cluster/talos/registry-spiegel.yaml \
+      --config-patch @cluster/talos/einzelknoten.yaml \
+      --talosconfig-destination "$ZUGANG/talosconfig" "$@" >/dev/null
+  fi
+  kubectl config use-context "admin@$name" >/dev/null
+  talosctl config context "$name" >/dev/null
+  # Nach "docker start" lauscht der API-Server erst nach einer Weile.
+  for i in $(seq 90); do
+    kubectl get --raw /readyz --request-timeout=5s >/dev/null 2>&1 && break
+    [ "$i" -eq 90 ] && fehler "Kubernetes in $name antwortet nicht. Tipp: 'kaffee aufraeumen' und neu starten."
+    sleep 2
+  done
+  kubectl wait node --all --for=condition=Ready --timeout=300s >/dev/null
+}
+
+# Registry und Forgejo unter festen Namen ins Netz des aktiven Clusters hängen.
+netz_verbinden() {
+  local netz=$1 eintrag container alias netze
+  for eintrag in kaffee-registry:registry.kaffee.test kaffee-forgejo:git.kaffee.test; do
+    container=${eintrag%%:*}; alias=${eintrag#*:}
+    netze=$(docker container inspect -f '{{json .NetworkSettings.Networks}}' "$container")
+    if ! grep -q "\"$netz\"" <<<"$netze"; then
+      docker network connect --alias "$alias" "$netz" "$container"
+    fi
+  done
+}
+
+# ---------------------------------------------------------------- Forgejo
+
+forgejo_api() {
+  sed -n 's/^passwort=//p' "$ZUGANG/forgejo-admin" | sed 's/.*/user = "barista:&"/' | curl -sS --max-time 30 -K - "$@"
+}
+
+forgejo_git() {
+  git -c credential.helper= \
+      -c "credential.helper=!f() { echo username=barista; sed -n 's/^passwort=/password=/p' '$ZUGANG/forgejo-admin'; }; f" \
+      "$@"
+}
+
+forgejo_bereit() {
+  local i
+  for i in $(seq 60); do
+    curl -fsS --max-time 5 "$FORGEJO/api/healthz" >/dev/null 2>&1 && return 0
+    sleep 2
+  done
+  fehler "Forgejo antwortet nicht auf $FORGEJO."
+}
+
+forgejo_admin() {
+  local datei=$ZUGANG/forgejo-admin ausgabe pw admins
+  admins=$(docker exec kaffee-forgejo forgejo admin user list --admin | awk '{print $2}')
+  if grep -qx barista <<<"$admins"; then
+    [ -s "$datei" ] || fehler "Admin barista gibt es, aber $datei fehlt.
+Forgejo neu aufsetzen (Repos in Forgejo gehen dabei verloren, dein lokales Repo nicht):
+  docker compose down && rm -rf daten/forgejo daten/zugang
+und danach 'kaffee bau' erneut starten."
+  else
+    # Erst mit Zufallspasswort anlegen: So steht das gewünschte Passwort nie auf einer Kommandozeile.
+    ausgabe=$(docker exec kaffee-forgejo forgejo admin user create --admin --username barista \
+      --email barista@kaffee.test --random-password --must-change-password=false)
+    pw=$(printf '%s\n' "$ausgabe" | sed -n "s/.*generated random password is '\(.*\)'.*/\1/p")
+    [ -n "$pw" ] || fehler "Forgejo hat kein Passwort für barista gemeldet."
+    printf 'benutzer=barista\npasswort=%s\n' "$pw" > "$datei.neu" && mv "$datei.neu" "$datei"
+  fi
+  # Dann auf KAFFEE_PASSWORT umstellen, angemeldet mit dem bisherigen Passwort.
+  # Der JSON-Body geht über eine Datei, weil stdin schon die Anmeldedaten für curl trägt.
+  [ "$(sed -n 's/^passwort=//p' "$datei")" = "$PASSWORT" ] && return 0
+  # Passwort über stdin an jq (-R: roher Text), nicht als Argument: Argumente zeigt jedes "ps".
+  printf '%s' "$PASSWORT" \
+    | jq -Rs '{login_name: "barista", source_id: 0, password: ., must_change_password: false}' \
+    > "$ZUGANG/forgejo-body.json"
+  forgejo_api -f -o /dev/null -X PATCH -H 'Content-Type: application/json' \
+    -d @"$ZUGANG/forgejo-body.json" "$FORGEJO/api/v1/admin/users/barista" \
+    || { rm -f "$ZUGANG/forgejo-body.json"; fehler "Passwort für barista ließ sich nicht setzen."; }
+  rm -f "$ZUGANG/forgejo-body.json"
+  printf 'benutzer=barista\npasswort=%s\n' "$PASSWORT" > "$datei.neu" && mv "$datei.neu" "$datei"
+}
+
+forgejo_repo() {
+  local code
+  code=$(forgejo_api -o /dev/null -w '%{http_code}' "$FORGEJO/api/v1/repos/barista/$REPO")
+  [ "$code" = 200 ] && return 0
+  forgejo_api -f -o /dev/null -H 'Content-Type: application/json' \
+    -d "{\"name\":\"$REPO\",\"private\":true,\"default_branch\":\"main\"}" "$FORGEJO/api/v1/user/repos" \
+    || fehler "Forgejo-Repo $REPO ließ sich nicht anlegen."
+}
+
+# Den Arbeitsstand (auch ohne Commit) als Commit nach Forgejo main pushen.
+# Der lokale Branch bleibt unverändert; .gitignore gilt.
+# Neue Git-Objekte landen in einem Wegwerf-Ordner, nicht in .git/objects: Der Container läuft
+# als root, und unter Linux gehörten die Objekte sonst root (spätere Commits scheitern dann).
+arbeitsstand_pushen() {
+  local tmp tree commit
+  tmp=$(mktemp -d)
+  export GIT_INDEX_FILE=$tmp/index GIT_OBJECT_DIRECTORY=$tmp/objects
+  export GIT_ALTERNATE_OBJECT_DIRECTORIES=/repo/.git/objects
+  mkdir "$GIT_OBJECT_DIRECTORY"
+  git read-tree HEAD
+  git add -A
+  tree=$(git write-tree)
+  commit=$(git -c user.name="kaffee bau" -c user.email=bau@kaffee.test \
+    commit-tree "$tree" -p HEAD -m "kaffee bau: Arbeitsstand von $(git rev-parse --short HEAD)")
+  forgejo_git push -q --force "$FORGEJO/barista/$REPO.git" "$commit:refs/heads/main"
+  rm -rf "$tmp"
+  echo "$commit"
+}
+
+# Wartet auf alle Pipeline-Läufe genau dieses Commits (ein Lauf je Workflow-Datei), höchstens 30 min.
+# Ergebnis: success nur, wenn jeder Lauf success meldet; sonst der erste andere Endstatus.
+lauf_abwarten() {
+  local sha=$1 i st=""
+  for i in $(seq 360); do
+    # Ein einzelner Fehlversuch (Timeout, Forgejo startet neu) zählt als "noch nichts": nächste Runde.
+    st=$(forgejo_api "$FORGEJO/api/v1/repos/barista/$REPO/actions/runs?event=push&limit=50" \
+      | jq -r --arg sha "$sha" '[.workflow_runs[]? | select(.commit_sha == $sha) | .status]
+          | if length == 0 then empty
+            elif any(.[]; . as $s | ["success","failure","cancelled","skipped"] | index($s) | not) then "läuft"
+            else (map(select(. != "success")) + ["success"])[0] end') || st=""
+    case "$st" in success|failure|cancelled|skipped) break ;; esac
+    sleep 5
+  done
+  echo "${st:-kein Lauf}"
+}
+
+# ---------------------------------------------------------------- Runner
+
+runner_einrichten() {
+  local datei=$ZUGANG/runner-secret secret uuid
+  if [ ! -s "$datei" ]; then
+    secret=$(docker exec kaffee-forgejo forgejo forgejo-cli actions generate-secret | tr -d '\n')
+    [ "${#secret}" -eq 40 ] || fehler "Forgejo hat kein gültiges Runner-Secret geliefert."
+    printf '%s' "$secret" > "$datei.neu" && mv "$datei.neu" "$datei"
+  fi
+  # Nur für dieses eine Repo: Der Runner steuert ein privilegiertes Docker (praktisch Root).
+  docker exec -i kaffee-forgejo forgejo forgejo-cli actions register --name kaffee-runner \
+    --scope "barista/$REPO" --labels docker --secret-stdin < "$datei" >/dev/null
+  secret=$(tr -d '\n' < "$datei")
+  # Forgejo leitet ab: UUID = die ersten 16 Zeichen als Bytes, Token = das ganze Secret.
+  uuid=$(printf '%s' "${secret:0:16}" | od -An -tx1 | tr -d ' \n' \
+    | sed -E 's/^(.{8})(.{4})(.{4})(.{4})(.{12})$/\1-\2-\3-\4-\5/')
+  [[ $uuid =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
+    || fehler "Runner-UUID hat ein falsches Format."
+  printf '%s' "$secret" > "$ZUGANG/runner-token"
+  sed "s/__RUNNER_UUID__/$uuid/" cluster/bau/runner-config.yaml > "$ZUGANG/runner-config.yml"
+  kubectl apply -f cluster/bau/runner.yaml >/dev/null
+  local aenderung
+  aenderung=$(kubectl -n ci create secret generic runner-zugang \
+    --from-file=config.yml="$ZUGANG/runner-config.yml" --from-file=token="$ZUGANG/runner-token" \
+    --dry-run=client -o yaml | kubectl apply -f -)
+  # Nur neu starten, wenn sich der Zugang geändert hat: Ein Neustart bricht laufende Jobs ab.
+  case "$aenderung" in *unchanged*) ;; *) kubectl -n ci rollout restart deployment/runner >/dev/null ;; esac
+  kubectl -n ci rollout status deployment/runner --timeout=300s >/dev/null
+}
+
+# ---------------------------------------------------------------- Argo CD
+
+# Eigener Benutzer für Argo CD: kein Admin, darf nur dieses eine Repo lesen.
+leser_einrichten() {
+  local datei=$ZUGANG/argocd-repo-token token
+  local benutzer
+  benutzer=$(docker exec kaffee-forgejo forgejo admin user list | awk '{print $2}')
+  if ! grep -qx argocd-leser <<<"$benutzer"; then
+    docker exec kaffee-forgejo forgejo admin user create --username argocd-leser \
+      --email argocd-leser@kaffee.test --random-password --must-change-password=false >/dev/null
+  fi
+  forgejo_api -f -o /dev/null -X PUT -H 'Content-Type: application/json' -d '{"permission":"read"}' \
+    "$FORGEJO/api/v1/repos/barista/$REPO/collaborators/argocd-leser" \
+    || fehler "argocd-leser bekam kein Leserecht auf $REPO."
+  if [ ! -s "$datei" ]; then
+    token=$(docker exec kaffee-forgejo forgejo admin user generate-access-token \
+      --username argocd-leser --token-name argocd --scopes read:repository --raw)
+    [ ${#token} -ge 40 ] || fehler "Forgejo hat kein Lese-Token für Argo CD geliefert."
+    printf '%s' "$token" > "$datei.neu" && mv "$datei.neu" "$datei"
+  fi
+}
+
+argocd_einrichten() {
+  local datei=$ZUGANG/argocd-repo-token
+  kubectl apply --server-side -k cluster/betrieb/argocd >/dev/null
+  kubectl -n argocd rollout status deploy/argocd-server --timeout=300s >/dev/null
+  kubectl -n argocd rollout status deploy/argocd-repo-server --timeout=300s >/dev/null
+  forgejo_repo
+  leser_einrichten
+  # Zugang nur für genau dieses Repo (Typ repository, volle URL statt Präfix).
+  kubectl -n argocd create secret generic repo-kaffeemaschine \
+    --from-literal=type=git --from-literal=url="http://git.kaffee.test:3000/barista/$REPO.git" \
+    --from-literal=username=argocd-leser --from-file=password="$datei" \
+    --dry-run=client -o yaml \
+    | kubectl label --local -f - argocd.argoproj.io/secret-type=repository -o yaml \
+    | kubectl apply -f - >/dev/null
+  # Argo CD prüft das admin-Passwort gegen einen bcrypt-Hash in argocd-secret. Den setzen wir auf
+  # KAFFEE_PASSWORT: beim ersten Start (dann gibt es noch argocd-initial-admin-secret mit dem
+  # Zufallspasswort) und wenn sich KAFFEE_PASSWORT geändert hat. Sonst nicht, denn jeder neue
+  # Hash meldet alle offenen Sitzungen ab.
+  local gesetzt hash
+  gesetzt=$(cat "$ZUGANG/argocd-admin" 2>/dev/null || true)
+  if kubectl -n argocd get secret argocd-initial-admin-secret >/dev/null 2>&1 || [ "$gesetzt" != "$PASSWORT" ]; then
+    # htpasswd -i liest das Passwort von stdin; Argo erwartet die Kennung $2a$ statt $2y$.
+    hash=$(printf '%s\n' "$PASSWORT" | htpasswd -niBC 10 admin | cut -d: -f2- | tr -d '\n' | sed 's/^\$2y\$/$2a$/')
+    printf '%s' "$hash" | jq -Rs --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+      '{stringData: {"admin.password": ., "admin.passwordMtime": $t}}' > "$ZUGANG/argocd-patch.json"
+    kubectl -n argocd patch secret argocd-secret --type merge --patch-file "$ZUGANG/argocd-patch.json" >/dev/null \
+      || { rm -f "$ZUGANG/argocd-patch.json"; fehler "Argo-CD-Passwort ließ sich nicht setzen."; }
+    rm -f "$ZUGANG/argocd-patch.json"
+    kubectl -n argocd delete secret argocd-initial-admin-secret --ignore-not-found >/dev/null
+    printf '%s' "$PASSWORT" > "$ZUGANG/argocd-admin"
+  fi
+}
+
+# Links zum Umschauen. Die Kaffee-App erscheint erst, wenn ihr Service im Cluster steht.
+# links_zeigen <cluster> <port auf dem Rechner> <NodePort der App> [mit-argo]
+links_zeigen() {
+  local name=$1 app_port=$2 knoten_port=$3 argo=${4:-} pw=$PASSWORT
+  # Ein eigenes Passwort zeigen wir nicht an, nur das bekannte Demo-Passwort.
+  if [ "$PASSWORT" != kaffee-demo ]; then pw="(dein KAFFEE_PASSWORT)"; fi
+  # Ports legt talosctl nur beim Anlegen fest. Ältere Cluster haben sie noch nicht.
+  if [ -z "$(docker port "$(knoten "$name")" "$knoten_port/tcp" 2>/dev/null)" ]; then
+    melde "$name ist älter als die festen Links. Einmal neu anlegen: 'kaffee aufraeumen', dann 'kaffee ${name#kaffee-}'."
+  fi
+  melde "Zum Umschauen im Browser:"
+  printf '   %-11s %-26s %s\n' Forgejo "$FORGEJO" "barista / $pw"
+  if kubectl get svc -A -o json | jq -e --argjson p "$knoten_port" \
+      'any(.items[].spec.ports[]?; .nodePort == $p)' >/dev/null; then
+    printf '   %-11s %-26s\n' Kaffee-App "http://127.0.0.1:$app_port"
+  fi
+  if [ "$argo" = mit-argo ]; then
+    printf '   %-11s %-26s %s\n' "Argo CD" "https://127.0.0.1:3443" "admin / $pw  (selbstsigniertes Zertifikat)"
+  fi
+}
+
+# ---------------------------------------------------------------- Befehle
+
+bau() {
+  vorbereiten
+  cluster_runter "$BETRIEB"
+  # -p: Kaffee-App der Testumgebung (NodePort 30081) auf 127.0.0.1:3081.
+  cluster_hoch "$BAU" 10.5.10.0/24 -p 3081:30081/tcp
+  netz_verbinden "$BAU"
+  forgejo_bereit
+  forgejo_admin
+  forgejo_repo
+  melde "Richte den Pipeline-Runner ein ..."
+  runner_einrichten
+  local sha st
+  sha=$(arbeitsstand_pushen)
+  melde "Arbeitsstand nach Forgejo gepusht: ${sha:0:12}"
+  if ls .forgejo/workflows/*.y*ml >/dev/null 2>&1; then
+    melde "Warte auf die Pipeline (im Browser: $FORGEJO/barista/$REPO/actions) ..."
+    st=$(lauf_abwarten "$sha")
+    [ "$st" = success ] || fehler "Pipeline: $st. Details: $FORGEJO/barista/$REPO/actions"
+    melde "Pipeline grün."
+  else
+    melde "Noch keine Pipeline im Repo (.forgejo/workflows/ fehlt)."
+  fi
+  links_zeigen "$BAU" 3081 30081
+  printf '\n☕ Fertig. Fragen zum Aufbau: linkedin.com/in/darius-pauly\n'
+}
+
+betrieb() {
+  vorbereiten
+  [ -n "$PFAD" ] || fehler "KAFFEE_PFAD fehlt. Bitte über 'docker compose run --rm kaffee betrieb' starten."
+  # Der Pfad landet in einer Komma-getrennten Mount-Option: absolut, ohne Komma und Zeilenumbruch.
+  case "$PFAD" in /*) ;; *) fehler "KAFFEE_PFAD muss absolut sein: $PFAD" ;; esac
+  case "$PFAD" in *,*|*$'\n'*) fehler "KAFFEE_PFAD darf kein Komma und keinen Zeilenumbruch enthalten." ;; esac
+  # Zeigt PFAD wirklich auf dieses Repo (nicht auf einen Unterordner oder einen zweiten Klon)?
+  # Dazu hier eine Zufallsmarke schreiben und sie über PFAD wieder lesen.
+  local marke gelesen
+  marke=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  printf '%s' "$marke" > daten/home/.pfad-marke
+  # --mount statt -v: Fehlt der Ordner, meldet Docker einen Fehler, statt ihn leer anzulegen.
+  gelesen=$(docker run --rm --mount "type=bind,src=$PFAD/daten/home,dst=/p,readonly" --entrypoint cat kaffee-werkzeug:dev /p/.pfad-marke 2>/dev/null || true)
+  rm -f daten/home/.pfad-marke
+  [ "$gelesen" = "$marke" ] \
+    || fehler "KAFFEE_PFAD zeigt nicht auf dieses Repo oder lässt sich nicht einbinden: $PFAD
+Bitte 'docker compose run' im Repo-Ordner starten, nicht in einem Unterordner."
+  cluster_runter "$BAU"
+  # Die Datenbank des Betriebs liegt im Repo unter daten/datenbank und überlebt "aufraeumen".
+  # -p: Kaffee-App (NodePort 30082) auf 127.0.0.1:3082, Argo CD (NodePort 30443) auf 127.0.0.1:3443.
+  cluster_hoch "$BETRIEB" 10.5.20.0/24 --mount "type=bind,src=$PFAD/daten/datenbank,dst=/var/mnt/kaffee" \
+    -p 3082:30082/tcp,3443:30443/tcp
+  netz_verbinden "$BETRIEB"
+  forgejo_bereit
+  forgejo_admin
+  melde "Richte Argo CD ein ..."
+  argocd_einrichten
+  links_zeigen "$BETRIEB" 3082 30082 mit-argo
+  printf '\n☕ Fertig.\n'
+}
+
+status() {
+  local name
+  for name in "$BAU" "$BETRIEB"; do
+    if laeuft "$name"; then echo "$name: läuft"
+    elif gibt_es "$name"; then echo "$name: angehalten"
+    else echo "$name: nicht angelegt"; fi
+  done
+  for name in kaffee-registry kaffee-forgejo; do
+    echo "$name: $(docker container inspect -f '{{.State.Status}}' "$name" 2>/dev/null || echo fehlt)"
+  done
+}
+
+aufraeumen() {
+  local name
+  for name in "$BAU" "$BETRIEB"; do
+    if gibt_es "$name" || [ -d "/repo/daten/home/.talos/clusters/$name" ]; then
+      melde "Entferne $name ..."
+      talosctl cluster destroy --name "$name" >/dev/null 2>&1 || true
+    fi
+    reste_entfernen "$name"
+    kontext_entfernen "$name"
+  done
+  # Gegenprobe: IDs aller Container und Netze sammeln, die noch zu den beiden Clustern gehören.
+  local rest
+  rest=$(docker ps -aq --filter "label=talos.cluster.name=$BAU"
+         docker ps -aq --filter "label=talos.cluster.name=$BETRIEB"
+         docker network ls -q --filter "name=^$BAU\$"
+         docker network ls -q --filter "name=^$BETRIEB\$")
+  [ -z "$rest" ] || fehler "Es sind noch Container oder Netze übrig (siehe docker ps -a und docker network ls)."
+  melde "Beide Cluster sind weg. daten/ bleibt (Images, Forgejo, Datenbank, Zugänge)."
+  echo "   Ganz von vorn: docker compose down && rm -rf daten/"
+}
+
+case "${1:-}" in
+  bau) bau ;;
+  betrieb) betrieb ;;
+  status) status ;;
+  aufraeumen) aufraeumen ;;
+  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

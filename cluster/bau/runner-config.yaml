@@ -1,0 +1,35 @@
+# Vorlage für die Konfiguration des Forgejo-Runners (v13).
+# `kaffee bau` setzt __RUNNER_UUID__ ein und legt das Ergebnis als Secret in den Cluster.
+# Das Token selbst steht nie hier, der Runner liest es aus einer Datei.
+log:
+  level: info
+runner:
+  capacity: 1
+  timeout: 1h
+  # Jobs mit "runs-on: docker" laufen in diesem Image.
+  labels:
+    # Der Spiegel von Forgejo führt nur "24-trixie", deshalb fest über den Digest (node v24.24.0).
+    - docker:docker://data.forgejo.org/oci/node:24-trixie@sha256:d1ad65ef0c4244223de9fb5fb5752cf756231585484fd1de67e1d66e156ca4c5
+  # Jeder Job bekommt den Weg zum Docker im selben Pod (DinD, nur über TLS).
+  # Achtung: Wer hier einen Job starten kann, steuert ein privilegiertes Docker und damit
+  # praktisch den Rechner. Nur eigene Repos, nie fremde Forks auf diesem Runner.
+  envs:
+    DOCKER_HOST: tcp://localhost:2376
+    DOCKER_TLS_VERIFY: "1"
+    DOCKER_CERT_PATH: /certs/client
+cache:
+  enabled: false
+container:
+  # Job-Container teilen sich das Netz des Pods: localhost:2376 ist dann der DinD-Begleiter.
+  network: host
+  options: -v /certs/client:/certs/client
+  valid_volumes:
+    - /certs/client
+  # Kein Docker-Socket in die Jobs; sie sprechen über DOCKER_HOST mit DinD.
+  docker_host: "-"
+server:
+  connections:
+    kaffee:
+      url: http://git.kaffee.test:3000/
+      uuid: __RUNNER_UUID__
+      token_url: file:/zugang/token

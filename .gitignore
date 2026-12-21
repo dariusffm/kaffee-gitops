@@ -1,0 +1,12 @@
+# Images, Zwischenspeicher und Zugangsdateien bleiben lokal.
+daten/
+# Zugangsdaten nie ins Repo (auch nicht über "kaffee bau" nach Forgejo).
+.env
+.env.*
+*.pem
+*.key
+kubeconfig
+talosconfig
+.terraform/
+*.tfstate
+*.tfstate.backup

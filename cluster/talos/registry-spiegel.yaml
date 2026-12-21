@@ -1,0 +1,8 @@
+# Talos soll Images von registry.kaffee.test:5000 über HTTP aus unserer lokalen Registry holen.
+# Lokal reicht HTTP; in einem echten Projekt gehört hier TLS hin.
+apiVersion: v1alpha1
+kind: RegistryMirrorConfig
+name: registry.kaffee.test:5000
+endpoints:
+  - url: http://registry.kaffee.test:5000
+skipFallback: true

@@ -1,0 +1,6 @@
+# Ein Knoten macht alles: Der Control-Plane-Taint muss weg, sonst startet kein Pod.
+# Talos 1.14 setzt ihn im Dokument KubeNodeConfig, auch bei --workers 0.
+apiVersion: v1alpha1
+kind: KubeNodeConfig
+taints:
+  $patch: delete

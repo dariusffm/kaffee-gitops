@@ -1,0 +1,68 @@
+services:
+  kaffee:
+    build: ./werkzeug
+    image: kaffee-werkzeug:dev
+    # Nur für "docker compose run"; "docker compose up" startet ihn nicht mit.
+    profiles: [werkzeug]
+    entrypoint: ["bash", "/repo/werkzeug/kaffee"]
+    working_dir: /repo
+    # Registry und Forgejo laufen dauerhaft neben den Clustern; Compose startet sie bei Bedarf mit.
+    depends_on: [registry, forgejo]
+    environment:
+      # Pfad des Repos auf dem Rechner, für Mounts, die Docker selbst anlegt (Datenbank im Betrieb).
+      KAFFEE_PFAD: ${PWD}
+      # Passwort für Forgejo (barista) und Argo CD (admin). Bewusst einfach, weil alles nur auf
+      # 127.0.0.1 hängt. Eigenes setzen: KAFFEE_PASSWORT=... docker compose run --rm kaffee bau
+      KAFFEE_PASSWORT: ${KAFFEE_PASSWORT:-kaffee-demo}
+    # talosctl spricht die Talos-Container über ihre veröffentlichten Ports an (127.0.0.1:…).
+    # Im Host-Netz (unter Docker Desktop: dem der Docker-VM) sind diese Ports erreichbar,
+    # in einem eigenen Container-Netz nicht.
+    network_mode: host
+    volumes:
+      - .:/repo
+      # Der Werkzeug-Container steuert Docker auf dem Rechner (legt die Talos-Container an).
+      # Wer den Socket hat, hat praktisch Root auf dem Rechner. Siehe Teil 6.
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  # Die Image-Ablage. Alles landet in daten/registry, also im Repo-Ordner (gitignored).
+  # Im Cluster heißt sie registry.kaffee.test:5000, vom Rechner aus 127.0.0.1:5055.
+  # Den Namen im Cluster vergibt `kaffee bau` per "docker network connect --alias".
+  # Ohne Login und nur HTTP: nur auf dem eigenen Rechner betreiben.
+  registry:
+    image: registry:3.1.4
+    container_name: kaffee-registry
+    restart: unless-stopped
+    ports:
+      - 127.0.0.1:5055:5000
+    volumes:
+      - ./daten/registry:/var/lib/registry
+
+  # Git-Server und Pipeline-Steuerung. Im Cluster: git.kaffee.test:3000 (Alias wie oben),
+  # im Browser: 127.0.0.1:3080.
+  forgejo:
+    image: codeberg.org/forgejo/forgejo:15.0.14-rootless
+    container_name: kaffee-forgejo
+    restart: unless-stopped
+    depends_on:
+      vorbereitung:
+        condition: service_completed_successfully
+    ports:
+      - 127.0.0.1:3080:3000
+    environment:
+      FORGEJO__security__INSTALL_LOCK: "true"
+      FORGEJO__server__DOMAIN: git.kaffee.test
+      FORGEJO__server__ROOT_URL: http://git.kaffee.test:3000/
+      FORGEJO__database__DB_TYPE: sqlite3
+      FORGEJO__service__DISABLE_REGISTRATION: "true"
+      FORGEJO__actions__ENABLED: "true"
+    volumes:
+      - ./daten/forgejo/data:/var/lib/gitea
+      - ./daten/forgejo/config:/etc/gitea
+
+  # Legt die Ordner für Forgejo an, bevor es startet. Forgejo (rootless) läuft als Benutzer 1000;
+  # unter Linux würde Docker fehlende Ordner sonst als root anlegen und Forgejo dürfte nicht schreiben.
+  vorbereitung:
+    image: busybox:1.37
+    volumes:
+      - ./daten/forgejo:/forgejo
+    command: ["sh", "-c", "mkdir -p /forgejo/data /forgejo/config && chown -R 1000:1000 /forgejo"]
