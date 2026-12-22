@@ -1,5 +1,5 @@
 # Was hier steht, erreicht den Image-Bau nicht.
-.env*
+**/.env*
 .git*
 .phpunit.cache
 AGENTS.md

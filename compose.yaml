@@ -50,8 +50,9 @@ services:
       - 127.0.0.1:3080:3000
     environment:
       FORGEJO__security__INSTALL_LOCK: "true"
-      FORGEJO__server__DOMAIN: git.kaffee.test
-      FORGEJO__server__ROOT_URL: http://git.kaffee.test:3000/
+      # Die Adresse im Browser. Daraus baut Forgejo Links und Umleitungen.
+      FORGEJO__server__DOMAIN: 127.0.0.1
+      FORGEJO__server__ROOT_URL: http://127.0.0.1:3080/
       FORGEJO__database__DB_TYPE: sqlite3
       FORGEJO__service__DISABLE_REGISTRATION: "true"
       FORGEJO__actions__ENABLED: "true"

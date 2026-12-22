@@ -8,6 +8,8 @@ on:
     branches: [main]
 
 env:
+  # Namen im Cluster. forge.server_url passt hier nicht, das ist die Adresse für den Browser.
+  GIT: http://git.kaffee.test:3000
   IMAGE: registry.kaffee.test:5000/kaffee/app
 
 jobs:
@@ -25,7 +27,7 @@ jobs:
           TOKEN: ${{ forge.token }}
         run: |
           git init -q .
-          git remote add origin "${{ forge.server_url }}/${{ forge.repository }}.git"
+          git remote add origin "$GIT/${{ forge.repository }}.git"
           # Git fragt diese Funktion nach dem Zugang. So steht das Token auf keiner Kommandozeile.
           git config credential.helper '!f() { echo username=pipeline; echo "password=$TOKEN"; }; f'
           git fetch -q --depth 1 origin "${{ forge.sha }}"
