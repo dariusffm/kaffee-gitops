@@ -3,8 +3,13 @@ doctrine:
     dbal:
         url: '%env(DATABASE_URL)%'
         server_version: '18'
-        # verlauf (reines DBAL-Lesemodell) und die Migrations-Tabelle gehören nicht zur Mapping-Prüfung
-        schema_filter: '~^(?!verlauf$|doctrine_migration_versions$)~'
+        options:
+            # Höchstens 2 s auf die Verbindung warten (Vorgabe: 30 s), damit /gesundheit bei einer hängenden
+            # Datenbank schnell 503 meldet und keinen PHP-Prozess lange belegt.
+            !php/const PDO::ATTR_TIMEOUT: 2
+        # verlauf (reines DBAL-Lesemodell) gehört nicht zur Mapping-Prüfung. Die Migrations-Tabelle darf hier nicht
+        # stehen: Doctrine fände sie dann nicht, legte sie neu an, und jede zweite Migration scheiterte.
+        schema_filter: '~^(?!verlauf$)~'
         profiling_collect_backtrace: '%kernel.debug%'
         types:
             maschinen_kennung: App\Kaffeebetrieb\Infrastructure\Doctrine\Type\MaschinenKennungType

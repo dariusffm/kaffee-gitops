@@ -1,0 +1,15 @@
+# Was hier steht, erreicht den Image-Bau nicht.
+.env*
+.git*
+.phpunit.cache
+AGENTS.md
+Dockerfile
+assets/vendor
+config/reference.php
+config/schema.json
+public/assets
+public/bundles
+phpunit.dist.xml
+tests
+var
+vendor

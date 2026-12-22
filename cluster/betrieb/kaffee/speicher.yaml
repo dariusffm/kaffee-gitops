@@ -1,0 +1,22 @@
+# Die Platte für PostgreSQL: auf dem Rechner daten/datenbank, im Knoten /var/mnt/kaffee.
+# Der Pfad steht hier am PersistentVolume und nicht im Pod. So bleibt der Namespace "restricted",
+# denn hostPath direkt im Pod wäre dort verboten.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: kaffee-datenbank
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes: [ReadWriteOnce]
+  # Daten nie mit dem Anspruch zusammen löschen.
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: kaffee-platte
+  # Nur dieser eine Anspruch darf die Platte bekommen.
+  claimRef:
+    namespace: kaffee
+    name: datenbank
+  hostPath:
+    path: /var/mnt/kaffee
+    # Fehlt der Ordner, startet PostgreSQL nicht, statt still auf eine leere Platte zu schreiben.
+    type: Directory

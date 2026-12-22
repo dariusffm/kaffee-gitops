@@ -24,7 +24,7 @@ use Psr\Clock\ClockInterface;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\Clock\MockClock;
-use Symfony\Component\Console\Tester\CommandTester;
+use Symfony\Component\Console\Tester\ApplicationTester;
 
 /** Jeder Test beginnt mit einer leeren Datenbank, deren Schema die Migrationen erzeugt haben. */
 abstract class DatenbankTestCase extends KernelTestCase
@@ -111,13 +111,17 @@ abstract class DatenbankTestCase extends KernelTestCase
         return (new DbalVerlaufAbfrage($this->verbindung()))->neueste(new MaschinenKennung($kennung), new Verlaufslaenge($anzahl));
     }
 
-    /** @param array<string, mixed> $argumente */
-    protected function konsole(string $befehl, array $argumente = []): CommandTester
+    /**
+     * Läuft wie bin/console mit Symfony-Events; erst sie blenden die Migrations-Tabelle beim Schemavergleich aus.
+     *
+     * @param array<string, mixed> $argumente
+     */
+    protected function konsole(string $befehl, array $argumente = []): ApplicationTester
     {
         $anwendung = new Application(self::$kernel);
         $anwendung->setAutoExit(false);
-        $tester = new CommandTester($anwendung->find($befehl));
-        $tester->execute($argumente);
+        $tester = new ApplicationTester($anwendung);
+        $tester->run(['command' => $befehl, ...$argumente]);
         self::assertSame(0, $tester->getStatusCode(), $tester->getDisplay());
 
         return $tester;

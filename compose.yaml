@@ -11,7 +11,7 @@ services:
     environment:
       # Pfad des Repos auf dem Rechner, für Mounts, die Docker selbst anlegt (Datenbank im Betrieb).
       KAFFEE_PFAD: ${PWD}
-      # Passwort für Forgejo (barista) und Argo CD (admin). Bewusst einfach, weil alles nur auf
+      # Passwort für Forgejo (barista), Argo CD (admin) und die Kaffee-App. Bewusst einfach, weil alles nur auf
       # 127.0.0.1 hängt. Eigenes setzen: KAFFEE_PASSWORT=... docker compose run --rm kaffee bau
       KAFFEE_PASSWORT: ${KAFFEE_PASSWORT:-kaffee-demo}
     # talosctl spricht die Talos-Container über ihre veröffentlichten Ports an (127.0.0.1:…).

@@ -35,7 +35,7 @@ spec:
         fsGroup: 1000
       containers:
         - name: runner
-          image: code.forgejo.org/forgejo/runner:13.3.0
+          image: code.forgejo.org/forgejo/runner:13.3.0@sha256:99467ac759767c1e47088d766dc452d70a64cd737b077e9a374cf97927c2f015
           command: ["/bin/sh", "-c"]
           args:
             - |
@@ -64,10 +64,13 @@ spec:
             - { name: data, mountPath: /data }
             - { name: tmp, mountPath: /tmp }
         - name: docker
-          image: docker:29.10.2-dind
+          image: docker:29.10.2-dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
           args:
             # Unsere Registry spricht im Cluster-Netz nur HTTP.
             - --insecure-registry=registry.kaffee.test:5000
+            # Das Pod-Netz (Flannel) lässt nur Pakete bis 1450 Byte durch, Docker nimmt sonst 1500 an.
+            # Dann hängt jeder Download in einem RUN-Schritt, während "docker pull" klappt.
+            - --mtu=1450
           env:
             - name: DOCKER_TLS_CERTDIR
               value: /certs

@@ -1,0 +1,60 @@
+# Teil 1, die kleinste Pipeline: Image bauen, in die Registry legen, Stand für den Betrieb freigeben.
+# Sie greift nie in den Betriebs-Cluster. Argo CD holt sich den Stand vom Branch betrieb.
+name: ausliefern
+
+on:
+  push:
+    # Nur main. Der Commit auf betrieb am Ende startet deshalb keine neue Pipeline.
+    branches: [main]
+
+env:
+  IMAGE: registry.kaffee.test:5000/kaffee/app
+
+jobs:
+  ausliefern:
+    runs-on: docker
+    container:
+      # Enthält Docker-CLI, Buildx und Git, mehr braucht es hier nicht.
+      image: docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439
+    defaults:
+      run:
+        shell: sh
+    steps:
+      - name: Code holen
+        env:
+          TOKEN: ${{ forge.token }}
+        run: |
+          git init -q .
+          git remote add origin "${{ forge.server_url }}/${{ forge.repository }}.git"
+          # Git fragt diese Funktion nach dem Zugang. So steht das Token auf keiner Kommandozeile.
+          git config credential.helper '!f() { echo username=pipeline; echo "password=$TOKEN"; }; f'
+          git fetch -q --depth 1 origin "${{ forge.sha }}"
+          git checkout -q FETCH_HEAD
+
+      - name: Image bauen und in die Registry legen
+        run: |
+          docker buildx build app --target laufzeit --provenance=false --progress plain \
+            --tag "$IMAGE:${{ forge.sha }}" --push --metadata-file /tmp/image.json
+
+      - name: Für den Betrieb freigeben
+        env:
+          TOKEN: ${{ forge.token }}
+        run: |
+          set -eu
+          digest=$(sed -n 's/.*"containerimage.digest": *"\(sha256:[0-9a-f]\{64\}\)".*/\1/p' /tmp/image.json)
+          [ -n "$digest" ] || { echo "Kein Digest vom Build bekommen."; exit 1; }
+          datei=cluster/apps/kaffee/kustomization.yaml
+          sed -i "s/digest: sha256:[0-9a-f]*/digest: $digest/" "$datei"
+          grep -q "digest: $digest" "$datei"
+          git add "$datei"
+
+          # Der neue Commit hat den Inhalt von main plus Digest und hängt am bisherigen Stand von betrieb.
+          # So bleibt die Geschichte des Betriebs erhalten, und "git revert" führt eine Version zurück.
+          vorher=$(git ls-remote origin refs/heads/betrieb | cut -f1)
+          if [ -n "$vorher" ]; then git fetch -q --depth 1 origin "$vorher"; else vorher=$(git rev-parse HEAD); fi
+          export GIT_AUTHOR_NAME=Pipeline GIT_AUTHOR_EMAIL=pipeline@kaffee.test
+          export GIT_COMMITTER_NAME=Pipeline GIT_COMMITTER_EMAIL=pipeline@kaffee.test
+          commit=$(git commit-tree "$(git write-tree)" -p "$vorher" -m "Betrieb: ${{ forge.sha }}")
+          # Ohne --force: Hat inzwischen jemand anderes auf betrieb geschrieben, scheitert der Lauf hier.
+          git push -q origin "$commit:refs/heads/betrieb"
+          echo "Freigegeben: $IMAGE@$digest"

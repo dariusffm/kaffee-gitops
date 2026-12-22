@@ -1,0 +1,57 @@
+# Bringt das Schema auf den Stand des Images und legt fehlende Maschinen an, bevor die App startet.
+# Welle 0: nach der Datenbank (-1), vor der App (1). Scheitert der Job, bleibt die alte App stehen.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migration
+  annotations:
+    # Als Hook läuft der Job bei jedem vollständigen Sync neu, also bei jedem neuen Stand. Nicht aber, wenn
+    # Argo CD nur einzelne Teile zurückdreht (selfHeal). Ein normaler Job ließe sich mit neuem Image nicht ändern.
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  # Beide Befehle dürfen beliebig oft laufen, eine Wiederholung schadet nicht.
+  backoffLimit: 1
+  activeDeadlineSeconds: 120
+  template:
+    metadata:
+      labels:
+        app: migration
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: migration
+          image: kaffee-app
+          command: ["sh", "-c"]
+          args:
+            - |
+              php bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration \
+                && php bin/console kaffee:startdaten
+          env:
+            - name: DEFAULT_URI
+              value: http://127.0.0.1:3082
+            - name: APP_SECRET
+              valueFrom:
+                secretKeyRef: { name: kaffee-zugang, key: app-secret }
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: kaffee-zugang, key: datenbank-url }
+            - name: KAFFEE_PASSWORT_HASH
+              valueFrom:
+                secretKeyRef: { name: kaffee-zugang, key: passwort-hash }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 192Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: {} }

@@ -25,7 +25,7 @@ security:
             security: false
         betrieb:
             # Prüfpunkte für den Betrieb: weder Anmeldung noch Sitzung noch Cookie
-            pattern: ^/(gesundheit|lebt)$
+            pattern: ^/gesundheit$
             security: false
         main:
             lazy: true

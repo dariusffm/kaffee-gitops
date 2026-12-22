@@ -1,0 +1,88 @@
+# Die App: ein Pod, darin nginx und PHP-FPM. Welle 1: erst nach der Migration.
+apiVersion: v1
+kind: Service
+metadata:
+  name: app
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  # talosctl legt den NodePort 30082 auf http://127.0.0.1:3082.
+  type: NodePort
+  selector:
+    app: app
+  ports:
+    - port: 80
+      targetPort: 8080
+      nodePort: 30082
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  # Mehr als ein Pod geht so nicht: Sitzungen und Anmeldebremse liegen im Pod unter /tmp.
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    rollingUpdate:
+      # Der alte Pod geht erst, wenn der neue bereit ist.
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: app
+  template:
+    metadata:
+      labels:
+        app: app
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: app
+          image: kaffee-app
+          ports:
+            - containerPort: 8080
+          env:
+            - name: DEFAULT_URI
+              value: http://127.0.0.1:3082
+            - name: APP_SECRET
+              valueFrom:
+                secretKeyRef: { name: kaffee-zugang, key: app-secret }
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: kaffee-zugang, key: datenbank-url }
+            - name: KAFFEE_PASSWORT_HASH
+              valueFrom:
+                secretKeyRef: { name: kaffee-zugang, key: passwort-hash }
+          # Beim Wechsel schickt Kubernetes dem alten Pod noch kurz Anfragen. Deshalb erst 5 s später beenden.
+          lifecycle:
+            preStop:
+              sleep: { seconds: 5 }
+          # Bereit nur mit Datenbank. Ohne sie bekommt der Pod keine Anfragen, startet aber nicht neu.
+          readinessProbe:
+            httpGet: { path: /gesundheit, port: 8080 }
+            periodSeconds: 5
+            timeoutSeconds: 4
+          # Neustart nur, wenn nginx oder PHP-FPM selbst nicht mehr antwortet, nie wegen der Datenbank.
+          livenessProbe:
+            httpGet: { path: /lebt, port: 8080 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 4
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }

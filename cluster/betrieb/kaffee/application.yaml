@@ -1,0 +1,25 @@
+# Argo CD folgt dem Branch betrieb. Dorthin schreibt nur die Pipeline, und nur nach einem grünen Lauf.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kaffee
+  namespace: argocd
+spec:
+  project: kaffee
+  source:
+    repoURL: http://git.kaffee.test:3000/barista/kaffeemaschine.git
+    targetRevision: betrieb
+    path: cluster/apps/kaffee
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kaffee
+  syncPolicy:
+    automated:
+      # Was im Repo gelöscht wird, verschwindet auch im Cluster.
+      prune: true
+      # Änderungen von Hand am Cluster dreht Argo CD zurück.
+      selfHeal: true
+    # Scheitert ein Sync (etwa an der Migration), versucht Argo CD es noch zweimal.
+    retry:
+      limit: 2
+      backoff: { duration: 10s, factor: 2, maxDuration: 1m }

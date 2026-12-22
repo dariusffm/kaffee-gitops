@@ -1,0 +1,8 @@
+# Was die App in kaffee-betrieb vorfinden muss, bevor Argo CD sie ausrollt.
+# `kaffee betrieb` wendet das an; Argo CD selbst verwaltet nur cluster/apps/kaffee.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - speicher.yaml
+  - argocd-projekt.yaml

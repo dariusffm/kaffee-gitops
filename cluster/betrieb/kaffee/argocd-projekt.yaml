@@ -1,0 +1,24 @@
+# Argo CD darf für die Kaffee-App nur aus diesem Repo lesen und nur in den Namespace kaffee schreiben.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: kaffee
+  namespace: argocd
+spec:
+  sourceRepos:
+    - http://git.kaffee.test:3000/barista/kaffeemaschine.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: kaffee
+  # Nichts, was für den ganzen Cluster gilt (Namespaces, PersistentVolumes, ClusterRoles).
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - { group: "", kind: Service }
+    - { group: "", kind: ConfigMap }
+    - { group: "", kind: PersistentVolumeClaim }
+    - { group: apps, kind: Deployment }
+    - { group: apps, kind: StatefulSet }
+    - { group: batch, kind: Job }
+    # Legt Kubernetes selbst an. Ohne diese Zeilen zeigt die Oberfläche keine Pods und keine Logs.
+    - { group: apps, kind: ReplicaSet }
+    - { group: "", kind: Pod }

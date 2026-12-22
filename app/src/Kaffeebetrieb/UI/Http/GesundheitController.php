@@ -8,21 +8,14 @@ use App\Kaffeebetrieb\Application\Abfragen\DatenbankErreichbarkeit;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 
-/** Prüfpunkte für den Betrieb; sie liegen vor der Firewall (kein Login, keine Sitzung) und zeigen keine Daten. */
+/** Prüfpunkt für den Betrieb; er liegt vor der Firewall (kein Login, keine Sitzung) und zeigt keine Daten. */
 final readonly class GesundheitController
 {
     public function __construct(private DatenbankErreichbarkeit $datenbank)
     {
     }
 
-    /** Liveness: der Prozess antwortet, auch wenn die Datenbank fehlt. */
-    #[Route('/lebt', name: 'app_lebt', methods: ['GET'])]
-    public function lebt(): Response
-    {
-        return $this->antwort('ok', Response::HTTP_OK);
-    }
-
-    /** Readiness: nur bei erreichbarer Datenbank. */
+    /** Readiness: nur bei erreichbarer Datenbank. Die Liveness (/lebt) beantwortet PHP-FPM ohne die App. */
     #[Route('/gesundheit', name: 'app_gesundheit', methods: ['GET'])]
     public function gesundheit(): Response
     {

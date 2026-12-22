@@ -25,12 +25,9 @@ final class AnmeldungTest extends OberflaechenTestCase
         self::assertResponseRedirects('/anmelden');
     }
 
-    public function test_S13_anmeldeseite_gesundheit_und_lebt_sind_ohne_anmeldung_erreichbar(): void
+    public function test_S13_anmeldeseite_und_gesundheit_sind_ohne_anmeldung_erreichbar(): void
     {
         $this->client->request('GET', '/anmelden');
-        self::assertResponseIsSuccessful();
-
-        $this->client->request('GET', '/lebt');
         self::assertResponseIsSuccessful();
 
         $this->client->request('GET', '/gesundheit');

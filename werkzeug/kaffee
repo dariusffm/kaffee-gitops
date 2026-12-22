@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # kaffee – startet die Demo-Umgebung der Serie „Pipeline trifft Argo CD“.
 #
-#   docker compose run --rm kaffee bau          Cluster 1: Pipeline + Testumgebung
-#   docker compose run --rm kaffee betrieb      Cluster 2: Argo CD + Betrieb
+#   docker compose run --rm kaffee bau          Cluster 1: Pipeline baut die App
+#   docker compose run --rm kaffee betrieb      Cluster 2: Argo CD rollt sie aus
 #   docker compose run --rm kaffee status       Was läuft gerade?
 #   docker compose run --rm kaffee aufraeumen   Beide Cluster entfernen (daten/ bleibt)
 #
@@ -22,7 +22,7 @@ REPO=kaffeemaschine
 
 # Pfad des Repos auf dem Rechner (für Mounts, die Docker selbst anlegt).
 PFAD=${KAFFEE_PFAD:-}
-# Ein Passwort für Forgejo (barista) und Argo CD (admin), gesetzt in compose.yaml.
+# Ein Passwort für Forgejo (barista), Argo CD (admin) und die Kaffee-App, gesetzt in compose.yaml.
 # Einfach, weil alle Oberflächen nur auf 127.0.0.1 hängen. So nie auf einem echten Server.
 PASSWORT=${KAFFEE_PASSWORT:-kaffee-demo}
 
@@ -37,6 +37,8 @@ vorbereiten() {
   # Forgejo verlangt mindestens 8 Zeichen. Nur einfache Zeichen, weil das Passwort in der
   # curl-Konfiguration in Anführungszeichen steht ("" oder \ würden sie aufbrechen).
   [ "${#PASSWORT}" -ge 8 ] || fehler "KAFFEE_PASSWORT braucht mindestens 8 Zeichen."
+  # bcrypt wertet nur 72 Zeichen aus; längere Passwörter kürzen htpasswd und Symfony verschieden.
+  [ "${#PASSWORT}" -le 72 ] || fehler "KAFFEE_PASSWORT darf höchstens 72 Zeichen haben."
   [[ $PASSWORT =~ ^[A-Za-z0-9._@%+=-]+$ ]] \
     || fehler "KAFFEE_PASSWORT darf nur Buchstaben, Ziffern und . _ @ % + = - enthalten."
   # Git im Container: Das Repo gehört dem Benutzer auf dem Rechner, nicht root.
@@ -161,7 +163,7 @@ forgejo_admin() {
   if grep -qx barista <<<"$admins"; then
     [ -s "$datei" ] || fehler "Admin barista gibt es, aber $datei fehlt.
 Forgejo neu aufsetzen (Repos in Forgejo gehen dabei verloren, dein lokales Repo nicht):
-  docker compose down && rm -rf daten/forgejo daten/zugang
+  docker compose down && rm -rf daten/forgejo daten/zugang/forgejo-admin daten/zugang/argocd-repo-token daten/zugang/runner-*
 und danach 'kaffee bau' erneut starten."
   else
     # Erst mit Zufallspasswort anlegen: So steht das gewünschte Passwort nie auf einer Kommandozeile.
@@ -316,6 +318,128 @@ argocd_einrichten() {
   fi
 }
 
+# ---------------------------------------------------------------- Kaffee-App
+
+# Commit, den die Pipeline zuletzt für den Betrieb freigegeben hat (leer: noch keiner).
+freigegebener_stand() {
+  forgejo_api "$FORGEJO/api/v1/repos/barista/$REPO/branches/betrieb" | jq -r '.commit.id // empty'
+}
+
+# zufall_datei <datei>: legt einmalig 32 zufällige Zeichen (hex) ab.
+zufall_datei() {
+  [ -s "$1" ] && return
+  od -An -N16 -tx1 /dev/urandom | tr -d ' \n' > "$1.neu"
+  mv "$1.neu" "$1"
+}
+
+# Namespace, Platte, Zugänge und Argo-CD-Application. Den Rest rollt Argo CD aus.
+app_einrichten() {
+  local db=$ZUGANG/app-datenbank-passwort admin=$ZUGANG/app-datenbank-admin-passwort geheim=$ZUGANG/app-secret hash=$ZUGANG/app-passwort-hash
+  local url=$ZUGANG/app-datenbank-url stand=$ZUGANG/app-zugang-stand summe app inhalt datei
+  # PostgreSQL übernimmt die Passwörter nur beim allerersten Start. Neue passten nicht zu alten Daten.
+  inhalt=$(ls -A daten/datenbank) || fehler "daten/datenbank lässt sich nicht lesen."
+  for datei in "$db" "$admin"; do
+    [ -z "$inhalt" ] || [ -s "$datei" ] || fehler "In daten/datenbank liegen Daten, aber $datei fehlt.
+Datei zurückholen oder mit leerer Datenbank neu anfangen (alle Bezüge sind dann weg):
+  docker compose run --rm kaffee aufraeumen
+  docker compose run --rm --entrypoint rm kaffee -rf daten/datenbank"
+  done
+  zufall_datei "$db"
+  zufall_datei "$admin"
+  zufall_datei "$geheim"
+  # Im Image ist postgres der Benutzer 999. Unter Linux darf er sonst nicht in den Ordner schreiben.
+  chown 999:999 daten/datenbank
+  printf 'postgresql://kaffee:%s@datenbank:5432/kaffee?serverVersion=18&charset=utf8' "$(cat "$db")" > "$url"
+  # Nur bei neuem Passwort neu hashen: Jeder Hash sieht anders aus und würde die App neu starten.
+  if ! { [ -s "$hash" ] && printf '%s\n' "$PASSWORT" | htpasswd -i -v "$hash" kaffee >/dev/null 2>&1; }; then
+    printf '%s\n' "$PASSWORT" | htpasswd -niBC 12 kaffee | sed '/^$/d' > "$hash.neu"
+    mv "$hash.neu" "$hash"
+  fi
+  cut -d: -f2- "$hash" | tr -d '\n' > "$ZUGANG/app-passwort-hash.wert"
+  kubectl apply -k cluster/betrieb/kaffee >/dev/null
+  # Hat jemand den PersistentVolumeClaim gelöscht, merkt sich die Platte noch dessen UID und nimmt keinen
+  # neuen an. Die Daten liegen noch da, also die alte UID entfernen.
+  if [ "$(kubectl get pv kaffee-datenbank -o jsonpath='{.status.phase}')" = Released ]; then
+    kubectl patch pv kaffee-datenbank --type json -p '[{"op":"remove","path":"/spec/claimRef/uid"}]' >/dev/null
+  fi
+  kubectl -n kaffee create secret generic kaffee-zugang \
+    --from-file=datenbank-passwort="$db" --from-file=datenbank-admin-passwort="$admin" --from-file=datenbank-url="$url" \
+    --from-file=app-secret="$geheim" --from-file=passwort-hash="$ZUGANG/app-passwort-hash.wert" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  # Umgebungsvariablen aus einem Secret liest ein Pod nur beim Start. Die Prüfsumme merken wir uns erst
+  # nach dem Neustart: Scheitert er, holt ihn der nächste Aufruf nach.
+  summe=$(cat "$url" "$geheim" "$ZUGANG/app-passwort-hash.wert" | sha256sum | cut -d' ' -f1)
+  app=$(kubectl -n kaffee get deployment app --ignore-not-found -o name)
+  if [ -n "$app" ] && [ "$(cat "$stand" 2>/dev/null || true)" != "$summe" ]; then
+    kubectl -n kaffee rollout restart deployment/app >/dev/null
+  fi
+  printf '%s' "$summe" > "$stand"
+  kubectl apply -f cluster/betrieb/kaffee/application.yaml >/dev/null
+}
+
+# Wird ein Datenbank-Pod nie bereit, wartet Kubernetes auf ihn, auch wenn das StatefulSet längst korrigiert ist.
+# Dann den alten Pod löschen, der neue entsteht aus dem korrigierten Stand. Die Daten liegen auf der Platte.
+alten_datenbank_pod_ersetzen() {
+  local soll
+  soll=$(kubectl -n kaffee get statefulset datenbank -o json --request-timeout=10s \
+    | jq -r 'select(.metadata.generation == .status.observedGeneration) | .status.updateRevision') || return 0
+  [ -n "$soll" ] || return 0
+  # Nur, wenn der Pod aus einem anderen Stand stammt und nicht bereit ist.
+  if kubectl -n kaffee get pod datenbank-0 --ignore-not-found -o json --request-timeout=10s | jq -e --arg soll "$soll" '
+      .metadata.labels["controller-revision-hash"] != $soll and .metadata.deletionTimestamp == null
+      and ([.status.conditions[]? | select(.type == "Ready" and .status == "True")] | length == 0)' >/dev/null; then
+    # Auswahl über den Stand statt über den Namen: So trifft es nie den Ersatz, der genauso heißt.
+    kubectl -n kaffee delete pod -l "app=datenbank,controller-revision-hash!=$soll" --wait=false --request-timeout=10s >/dev/null || true
+  fi
+}
+
+# Wartet, bis Argo CD genau diesen Commit ausgerollt hat und alles gesund ist, höchstens 7 min.
+# Startet die App wegen eines neuen Passworts neu, kommen dafür bis zu 2 min dazu.
+app_abwarten() {
+  local sha=$1 st="" alt ende=$((SECONDS + 420)) geduld=$((SECONDS + 150))
+  # Ist genau dieser Stand schon gescheitert, versucht Argo CD ihn von sich aus nicht noch einmal.
+  # Dann hier neu anstoßen und das alte Ergebnis (erkennbar an seiner Endzeit) nicht mehr werten.
+  alt=$(kubectl -n argocd get application kaffee -o json --request-timeout=10s | jq -r --arg sha "$sha" '.status.operationState
+    | select((.phase == "Failed" or .phase == "Error") and .operation.sync.revision == $sha) | .finishedAt')
+  if [ -n "$alt" ]; then
+    kubectl -n argocd patch application kaffee --type merge --request-timeout=10s \
+      -p "{\"operation\":{\"initiatedBy\":{\"username\":\"kaffee\"},\"sync\":{\"revision\":\"$sha\",\"prune\":true}}}" >/dev/null
+  fi
+  # Argo CD schaut sonst nur alle paar Minuten ins Repo.
+  kubectl -n argocd annotate application kaffee argocd.argoproj.io/refresh=normal --overwrite --request-timeout=10s >/dev/null
+  # "fertig" auch, wenn der letzte Sync einen anderen Stand betraf: Nach einem gescheiterten Sync führt
+  # "git revert" zum laufenden Stand zurück, dann hat Argo CD nichts zu tun und startet keinen neuen.
+  while [ "$SECONDS" -lt "$ende" ]; do
+    st=$(kubectl -n argocd get application kaffee -o json --request-timeout=10s | jq -r --arg sha "$sha" --arg alt "$alt" '
+      if .status.operationState.phase == "Running" and .status.operationState.operation.sync.revision != $sha
+        then "ein älterer Sync läuft noch: \(.status.operationState.operation.sync.revision)"
+      elif .status.sync.revision != $sha then "wartet auf den neuen Stand"
+      elif .status.sync.status == "Synced" and .status.health.status == "Healthy"
+        and (.status.operationState | .phase == "Succeeded" or (.phase != "Terminating" and .operation.sync.revision != $sha)) then "fertig"
+      elif (.status.operationState | (.phase == "Failed" or .phase == "Error")
+          and .operation.sync.revision == $sha and .finishedAt != $alt)
+        then "gescheitert: " + .status.operationState.message
+      else "\(.status.sync.status), \(.status.health.status)" end') || st="keine Antwort"
+    case "$st" in
+      fertig) kubectl -n kaffee rollout status deployment/app --timeout=120s >/dev/null; return 0 ;;
+      gescheitert*) break ;;
+      # Wird ein alter Stand nie gesund, wartet Argo CD ewig auf ihn und fängt den neuen nicht an. Eine
+      # laufende Migration (höchstens 120 s) darf vorher fertig werden, dann brechen wir den alten Sync ab.
+      # Die beiden "test" sorgen dafür, dass es nie den neuen trifft, falls Argo CD gerade gewechselt hat.
+      "ein älterer Sync"*) [ "$SECONDS" -lt "$geduld" ] \
+        || kubectl -n argocd patch application kaffee --type json --request-timeout=10s -p '[
+          {"op":"test","path":"/status/operationState/operation/sync/revision","value":"'"${st##* }"'"},
+          {"op":"test","path":"/status/operationState/phase","value":"Running"},
+          {"op":"replace","path":"/status/operationState/phase","value":"Terminating"}]' >/dev/null || true ;;
+      *) [ "$SECONDS" -lt "$geduld" ] || alten_datenbank_pod_ersetzen ;;
+    esac
+    sleep 3
+  done
+  # Kann Argo CD die Manifeste nicht lesen, steht der Grund nur in den Bedingungen der Application.
+  st+=$(kubectl -n argocd get application kaffee -o json --request-timeout=10s | jq -r '.status.conditions // [] | map("\n" + .type + ": " + .message) | add // ""')
+  fehler "Argo CD hat die App nicht ausgerollt ($st). Details: https://127.0.0.1:3443/applications/kaffee"
+}
+
 # Links zum Umschauen. Die Kaffee-App erscheint erst, wenn ihr Service im Cluster steht.
 # links_zeigen <cluster> <port auf dem Rechner> <NodePort der App> [mit-argo]
 links_zeigen() {
@@ -330,7 +454,7 @@ links_zeigen() {
   printf '   %-11s %-26s %s\n' Forgejo "$FORGEJO" "barista / $pw"
   if kubectl get svc -A -o json | jq -e --argjson p "$knoten_port" \
       'any(.items[].spec.ports[]?; .nodePort == $p)' >/dev/null; then
-    printf '   %-11s %-26s\n' Kaffee-App "http://127.0.0.1:$app_port"
+    printf '   %-11s %-26s %s\n' Kaffee-App "http://127.0.0.1:$app_port" "kaffeetrinker oder barista / $pw"
   fi
   if [ "$argo" = mit-argo ]; then
     printf '   %-11s %-26s %s\n' "Argo CD" "https://127.0.0.1:3443" "admin / $pw  (selbstsigniertes Zertifikat)"
@@ -382,16 +506,27 @@ betrieb() {
   [ "$gelesen" = "$marke" ] \
     || fehler "KAFFEE_PFAD zeigt nicht auf dieses Repo oder lässt sich nicht einbinden: $PFAD
 Bitte 'docker compose run' im Repo-Ordner starten, nicht in einem Unterordner."
+  # Ohne freigegebenen Stand hätte Argo CD nichts auszurollen. Das vor dem Umschalten prüfen.
+  local stand
+  forgejo_bereit
+  forgejo_admin
+  stand=$(freigegebener_stand)
+  [ -n "$stand" ] || fehler "Die Pipeline hat noch nichts für den Betrieb freigegeben.
+Zuerst: docker compose run --rm kaffee bau"
   cluster_runter "$BAU"
+  # Bis eben konnte noch eine Pipeline laufen und etwas Neueres freigeben. Ab jetzt nicht mehr.
+  stand=$(freigegebener_stand)
+  [ -n "$stand" ] || fehler "Forgejo hat den freigegebenen Stand nicht geliefert. Bitte noch einmal starten."
   # Die Datenbank des Betriebs liegt im Repo unter daten/datenbank und überlebt "aufraeumen".
   # -p: Kaffee-App (NodePort 30082) auf 127.0.0.1:3082, Argo CD (NodePort 30443) auf 127.0.0.1:3443.
   cluster_hoch "$BETRIEB" 10.5.20.0/24 --mount "type=bind,src=$PFAD/daten/datenbank,dst=/var/mnt/kaffee" \
     -p 3082:30082/tcp,3443:30443/tcp
   netz_verbinden "$BETRIEB"
-  forgejo_bereit
-  forgejo_admin
   melde "Richte Argo CD ein ..."
   argocd_einrichten
+  app_einrichten
+  melde "Argo CD rollt ${stand:0:12} aus ..."
+  app_abwarten "$stand"
   links_zeigen "$BETRIEB" 3082 30082 mit-argo
   printf '\n☕ Fertig.\n'
 }

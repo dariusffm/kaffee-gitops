@@ -1,0 +1,120 @@
+# PostgreSQL, ein Pod. Welle -1: Argo CD wartet, bis die Datenbank bereit ist, bevor es weitergeht.
+apiVersion: v1
+kind: Service
+metadata:
+  name: datenbank
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  selector:
+    app: datenbank
+  ports:
+    - port: 5432
+---
+# Legt Rolle und Datenbank an, falls sie fehlen. Die App bekommt eine eigene Rolle ohne Adminrechte;
+# als Superuser könnte sie über SQL sogar Befehle im Datenbank-Pod ausführen.
+# Läuft bei jedem Start des Pods und nicht über /docker-entrypoint-initdb.d: Das Image führt den Ordner nur
+# bei leerer Platte aus. Bräche der allererste Start mittendrin ab, fehlte die Datenbank für immer.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: datenbank-einrichten
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+data:
+  rolle.sh: |
+    # -h 127.0.0.1: Beim ersten Start lauscht PostgreSQL zunächst nur am Socket und startet dann noch einmal.
+    until pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done
+    psql -v ON_ERROR_STOP=1 -U postgres <<'SQL'
+    \getenv passwort KAFFEE_PASSWORT
+    SELECT format('CREATE ROLE kaffee LOGIN PASSWORD %L', :'passwort')
+      WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'kaffee') \gexec
+    SELECT 'CREATE DATABASE kaffee OWNER kaffee'
+      WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'kaffee') \gexec
+    SQL
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: datenbank
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+    # Auch wenn die Datei aus dem Repo verschwindet: Die Daten löscht Argo CD nicht.
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: kaffee-platte
+  volumeName: kaffee-datenbank
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: datenbank
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  serviceName: datenbank
+  replicas: 1
+  selector:
+    matchLabels:
+      app: datenbank
+  template:
+    metadata:
+      labels:
+        app: datenbank
+    spec:
+      automountServiceAccountToken: false
+      # PostgreSQL schreibt beim Stoppen noch auf die Platte; dafür Zeit lassen.
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        # Benutzer postgres im Image.
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: postgres
+          image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+          args: ["-c", "shared_buffers=64MB", "-c", "max_connections=20"]
+          env:
+            # Adminkonto "postgres", nur für die Einrichtung.
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: kaffee-zugang, key: datenbank-admin-passwort }
+            - name: KAFFEE_PASSWORT
+              valueFrom:
+                secretKeyRef: { name: kaffee-zugang, key: datenbank-passwort }
+          ports:
+            - containerPort: 5432
+          # Solange das Skript läuft, gilt der Pod nicht als bereit. Scheitert es oder
+          # hängt es länger als 3 min, startet der Container neu.
+          lifecycle:
+            postStart:
+              exec: { command: ["timeout", "180", "bash", "/einrichten/rolle.sh"] }
+          readinessProbe:
+            exec: { command: ["pg_isready", "-h", "127.0.0.1", "-U", "kaffee", "-d", "kaffee"] }
+            periodSeconds: 3
+            timeoutSeconds: 3
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - { name: daten, mountPath: /var/lib/postgresql }
+            - { name: socket, mountPath: /var/run/postgresql }
+            - { name: tmp, mountPath: /tmp }
+            - { name: einrichten, mountPath: /einrichten, readOnly: true }
+      volumes:
+        - name: daten
+          persistentVolumeClaim:
+            claimName: datenbank
+        - { name: socket, emptyDir: {} }
+        - { name: tmp, emptyDir: {} }
+        - name: einrichten
+          configMap: { name: datenbank-einrichten }

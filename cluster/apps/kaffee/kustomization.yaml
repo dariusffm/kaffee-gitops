@@ -1,0 +1,13 @@
+# Die Kaffee-App samt Datenbank. Argo CD wendet diesen Ordner an, und zwar vom Branch betrieb.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: kaffee
+resources:
+  - datenbank.yaml
+  - migration.yaml
+  - app.yaml
+images:
+  # Den Digest trägt die Pipeline auf dem Branch betrieb ein. Auf main steht nur dieser Platzhalter.
+  - name: kaffee-app
+    newName: registry.kaffee.test:5000/kaffee/app
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000

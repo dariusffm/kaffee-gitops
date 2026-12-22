@@ -12,8 +12,8 @@ Alles läuft auf dem eigenen Rechner. Nötig ist nur Docker.
 git clone https://github.com/dariusffm/kaffee-gitops.git
 cd kaffee-gitops
 
-docker compose run --rm kaffee bau        # Cluster 1: Forgejo, Runner, Pipeline
-docker compose run --rm kaffee betrieb    # Cluster 2: Argo CD
+docker compose run --rm kaffee bau        # Cluster 1: Pipeline baut die App und gibt sie frei
+docker compose run --rm kaffee betrieb    # Cluster 2: Argo CD rollt sie aus
 docker compose run --rm kaffee status     # Was läuft gerade?
 docker compose run --rm kaffee aufraeumen # Beide Cluster entfernen, daten/ bleibt
 ```
@@ -23,14 +23,24 @@ Der erste `bau` dauert ein paar Minuten, weil Images geladen werden. Danach geht
 Es läuft immer nur ein Cluster. `bau` hält den Betrieb an und umgekehrt, damit der Rechner
 nicht im RAM versinkt. Die Daten bleiben beim Umschalten erhalten.
 
+## Der Weg eines Commits
+
+1. `kaffee bau` schickt deinen Arbeitsstand als Commit auf `main` ins lokale Forgejo.
+2. Die Pipeline (`.forgejo/workflows/ausliefern.yaml`) baut das Image und legt es in die Registry.
+3. Sie schreibt den Digest des Images auf den Branch `betrieb`. Das ist die Freigabe.
+4. `kaffee betrieb` startet Cluster 2. Argo CD liest `cluster/apps/kaffee` vom Branch `betrieb` und
+   rollt aus: erst PostgreSQL, dann Migration und Startdaten, dann die App.
+
+Die Pipeline hat keinen Zugang zum Betriebs-Cluster. Scheitert der Bau, bleibt `betrieb`, wie es war.
+
 ## Zum Umschauen
 
 | Was | Link | Benutzer / Passwort | läuft mit |
 |---|---|---|---|
 | Forgejo (Git, Pipeline) | http://127.0.0.1:3080 | `barista` / `kaffee-demo` | immer |
 | Argo CD | https://127.0.0.1:3443 | `admin` / `kaffee-demo` | `betrieb` |
-| Kaffee-App (Test) | http://127.0.0.1:3081 | `kaffeetrinker` oder `barista` | `bau`, ab Teil 1 |
-| Kaffee-App (Betrieb) | http://127.0.0.1:3082 | `kaffeetrinker` oder `barista` | `betrieb`, ab Teil 1 |
+| Kaffee-App (Test) | http://127.0.0.1:3081 | `kaffeetrinker` oder `barista` | `bau`, ab Teil 6 |
+| Kaffee-App (Betrieb) | http://127.0.0.1:3082 | `kaffeetrinker` oder `barista` / `kaffee-demo` | `betrieb` |
 
 Argo CD nutzt ein selbstsigniertes Zertifikat, der Browser warnt deshalb einmal.
 `kaffee bau` und `kaffee betrieb` zeigen die passenden Links am Ende selbst an.
@@ -41,22 +51,28 @@ Argo CD nutzt ein selbstsigniertes Zertifikat, der Browser warnt deshalb einmal.
 KAFFEE_PASSWORT=mein-langes-passwort docker compose run --rm kaffee bau
 ```
 
-Mindestens 8 Zeichen, erlaubt sind Buchstaben, Ziffern und `. _ @ % + = -`.
+Gilt für Forgejo, Argo CD und die Kaffee-App. Für die App danach auch `kaffee betrieb` mit
+demselben Passwort aufrufen. 8 bis 72 Zeichen, erlaubt sind Buchstaben, Ziffern und `. _ @ % + = -`.
 Das Demo-Passwort ist absichtlich einfach, weil alle Oberflächen nur auf `127.0.0.1` hängen.
 So gehört es auf keinen echten Server.
+
+Wer in dieses Forgejo pushen darf, steuert über den Runner ein privilegiertes Docker und damit
+praktisch den Rechner. Deshalb nur lokal betreiben, keine fremden Repos darauf laufen lassen und
+am besten ein eigenes Passwort setzen.
 
 ## Was steckt drin?
 
 ```
 app/        Die Kaffee-App (Symfony 8.2, PHP 8.5, Doctrine, PostgreSQL 18), DDD mit Tests
+.forgejo/   Die Pipeline
 werkzeug/   Werkzeug-Container mit talosctl, kubectl, Terraform und dem Befehl „kaffee“
-cluster/    Talos-Patches, Forgejo-Runner (Cluster 1), Argo CD (Cluster 2)
+cluster/    Talos-Patches, Forgejo-Runner (Cluster 1), Argo CD und die App-Manifeste (Cluster 2)
 compose.yaml  Registry, Forgejo und der Werkzeug-Container
 daten/      Alles Lokale: Images, Forgejo, Datenbank, Zugänge (gitignored)
 ```
 
-- Zwei Kubernetes-Cluster mit Talos Linux in Docker: `kaffee-bau` für die Pipeline und
-  die Testumgebung, `kaffee-betrieb` für Argo CD und den Betrieb.
+- Zwei Kubernetes-Cluster mit Talos Linux in Docker: `kaffee-bau` für die Pipeline
+  (ab Teil 6 auch für die Testumgebung), `kaffee-betrieb` für Argo CD und den Betrieb.
 - Forgejo mit Actions-Runner im Cluster: Die Pipeline läuft lokal, ohne Cloud-Konto.
 - Eine Registry, die ihre Images unter `daten/registry` ablegt.
 - Versionen sind fest, damit jeder Teil der Serie in einem Jahr noch genauso läuft.
@@ -76,6 +92,14 @@ Der erste Lauf lädt die PHP- und JavaScript-Pakete aus dem Netz:
 
 ```bash
 cd app && sh tests/integrationstests.sh
+```
+
+Das Laufzeit-Image (nginx und PHP-FPM in einem Container, ohne root) hat einen eigenen Test. Er
+startet es mit denselben Schranken wie Kubernetes und prüft unter anderem, dass der Container
+endet, wenn einer der beiden Prozesse stirbt:
+
+```bash
+cd app && sh tests/laufzeit.sh
 ```
 
 ### Oberfläche ansehen
@@ -103,8 +127,12 @@ Die App liest keine `.env`-Datei. Alle Werte kommen aus der Umgebung des Prozess
 
 Die Sitzung läuft über ein Cookie mit `httponly` und `samesite=lax`. `secure` setzt Symfony
 nur bei HTTPS selbst; lokal über HTTP bleibt es aus. `/lebt` und `/gesundheit` brauchen weder
-Anmeldung noch Sitzung: `/lebt` antwortet immer, `/gesundheit` nur bei erreichbarer Datenbank
-(sonst 503).
+Anmeldung noch Sitzung: `/gesundheit` antwortet nur bei erreichbarer Datenbank mit 200
+(sonst 503; kommt gar keine Verbindung zustande, nach etwa 2 Sekunden). `/lebt` gibt es nur im Laufzeit-Image, dort antwortet
+PHP-FPM selbst.
+
+Vor nginx steht kein Proxy, deshalb ist `trusted_proxies` nicht gesetzt: Kopfzeilen wie
+`X-Forwarded-For` ignoriert die App. Wer einen Ingress davorstellt, muss das anpassen.
 
 ## Die Serie
 
@@ -113,12 +141,12 @@ wie im Artikel.
 
 | Teil | Thema | Tag |
 |---|---|---|
-| 1 | Minimale Pipeline: bauen, testen, ausliefern | folgt |
+| 1 | Minimale Pipeline: bauen, freigeben, ausliefern | folgt |
 | 2 | PHPUnit in der Pipeline | folgt |
 | 3 | PHPStan und Codestil | folgt |
 | 4 | Toter Code und KI-Schlamperei | folgt |
 | 5 | gitleaks, hadolint, kubeconform, Deptrac | folgt |
-| 6 | Smoke-Test und Freigabe über den Branch `betrieb` | folgt |
+| 6 | Testumgebung und Smoke-Test vor der Freigabe | folgt |
 | 7 | Playwright | folgt |
 | 8 | Trivy | folgt |
 | 9 | SBOM, Cosign und Kyverno | folgt |

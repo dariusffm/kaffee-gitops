@@ -4,9 +4,6 @@ declare(strict_types=1);
 
 namespace App\Tests\Kaffeebetrieb\UI;
 
-use App\Kaffeebetrieb\Application\Abfragen\DatenbankErreichbarkeit;
-use App\Kaffeebetrieb\UI\Http\GesundheitController;
-
 final class BetriebTest extends OberflaechenTestCase
 {
     public function test_S18_gesundheit_antwortet_200_bei_erreichbarer_datenbank_ohne_sitzung(): void
@@ -18,7 +15,7 @@ final class BetriebTest extends OberflaechenTestCase
         self::assertSame('ok', $this->client->getResponse()->getContent());
     }
 
-    public function test_S18_gesundheit_antwortet_503_ohne_datenbank_und_lebt_bleibt_200(): void
+    public function test_S18_gesundheit_antwortet_503_ohne_datenbank(): void
     {
         $this->mitUnerreichbarerDatenbank(function (): void {
             $this->client = static::createClient();
@@ -27,19 +24,7 @@ final class BetriebTest extends OberflaechenTestCase
             self::assertResponseStatusCodeSame(503);
             self::assertStringNotContainsString('127.0.0.1', (string) $this->client->getResponse()->getContent());
             self::assertSame([], $this->client->getResponse()->headers->getCookies());
-
-            $this->client->request('GET', '/lebt');
-            self::assertResponseStatusCodeSame(200);
-            self::assertSame([], $this->client->getResponse()->headers->getCookies());
         });
-    }
-
-    public function test_S18_lebt_fragt_die_datenbank_gar_nicht_erst(): void
-    {
-        $datenbank = $this->createMock(DatenbankErreichbarkeit::class);
-        $datenbank->expects(self::never())->method('istErreichbar');
-
-        self::assertSame(200, (new GesundheitController($datenbank))->lebt()->getStatusCode());
     }
 
     private function mitUnerreichbarerDatenbank(\Closure $pruefung): void
