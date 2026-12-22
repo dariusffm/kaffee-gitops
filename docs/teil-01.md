@@ -50,7 +50,8 @@ Datenbank dreht ein `git revert` nicht zurück.
 ## Warum so?
 
 - **Die Pipeline fasst den Betriebs-Cluster nie an.** Sie braucht keine Zugangsdaten dafür, Argo CD holt
-  sich den Stand selbst aus Git. Wer auf `betrieb` schreiben darf, bestimmt aber, was dort läuft.
+  sich den Stand selbst aus Git. Wer auf `main` oder `betrieb` schreiben darf,
+  bestimmt aber, was dort läuft.
 - **Digest statt Tag.** Ein Tag kann morgen auf ein anderes Image zeigen, ein Digest nicht.
 - **Die Freigabe startet keine neue Pipeline.** Der Workflow hört nur auf `main`, der Digest landet auf
   `betrieb`.
