@@ -4,7 +4,7 @@ Begleit-Repo zur Artikelserie „Pipeline trifft Argo CD“. Eine kleine Symfony
 ob die Kaffeemaschine im Flur gerade Kaffee liefert. Drumherum entsteht Teil für Teil eine
 Pipeline, die jeden Commit prüft, baut und über Argo CD ausliefert.
 
-Alles läuft auf dem eigenen Rechner. Nötig ist nur Docker.
+Alles läuft auf dem eigenen Rechner. Nötig sind nur Git und Docker mit Compose.
 
 ## Schnellstart
 
@@ -21,7 +21,8 @@ docker compose run --rm kaffee aufraeumen # Beide Cluster entfernen, daten/ blei
 Der erste `bau` dauert ein paar Minuten, weil Images geladen werden. Danach geht es schneller.
 
 Es läuft immer nur ein Cluster. `bau` hält den Betrieb an und umgekehrt, damit der Rechner
-nicht im RAM versinkt. Die Daten bleiben beim Umschalten erhalten.
+nicht im RAM versinkt. Ein Cluster bekommt höchstens 2 GiB, dazu kommen Forgejo und die Registry.
+Die Daten bleiben beim Umschalten erhalten.
 
 ## Der Weg eines Commits
 
@@ -31,7 +32,7 @@ nicht im RAM versinkt. Die Daten bleiben beim Umschalten erhalten.
 4. `kaffee betrieb` startet Cluster 2. Argo CD liest `cluster/apps/kaffee` vom Branch `betrieb` und
    rollt aus: erst PostgreSQL, dann Migration und Startdaten, dann die App.
 
-Die Pipeline hat keinen Zugang zum Betriebs-Cluster. Scheitert der Bau, bleibt `betrieb`, wie es war.
+Die Pipeline braucht keine Zugangsdaten zum Betriebs-Cluster. Scheitert der Bau, bleibt `betrieb`, wie es war.
 
 ## Zum Umschauen
 
@@ -68,6 +69,7 @@ app/        Die Kaffee-App (Symfony 8.2, PHP 8.5, Doctrine, PostgreSQL 18), DDD 
 werkzeug/   Werkzeug-Container mit talosctl, kubectl, Terraform und dem Befehl „kaffee“
 cluster/    Talos-Patches, Forgejo-Runner (Cluster 1), Argo CD und die App-Manifeste (Cluster 2)
 compose.yaml  Registry, Forgejo und der Werkzeug-Container
+docs/       Zu jedem Teil der Serie eine Anleitung zum Ausprobieren
 daten/      Alles Lokale: Images, Forgejo, Datenbank, Zugänge (gitignored)
 ```
 
@@ -141,7 +143,7 @@ wie im Artikel.
 
 | Teil | Thema | Tag |
 |---|---|---|
-| 1 | Minimale Pipeline: bauen, freigeben, ausliefern | folgt |
+| 1 | [Minimale Pipeline: bauen, freigeben, ausliefern](docs/teil-01.md) | `teil-1` |
 | 2 | PHPUnit in der Pipeline | folgt |
 | 3 | PHPStan und Codestil | folgt |
 | 4 | Toter Code und KI-Schlamperei | folgt |
@@ -159,8 +161,10 @@ wie im Artikel.
 
 ## Bekannte Grenzen
 
-- Getestet auf macOS mit Docker Desktop. Unter Linux gehören Dateien unter `daten/` noch
-  root, `rm -rf daten/` braucht dort `sudo`. Der Linux-Test steht noch aus.
+- Getestet auf macOS mit Docker Desktop 4.103. Erreicht `kaffee` den Cluster bei dir nicht, prüfe
+  unter Settings → Resources → Network die Option „Enable host networking“.
+- Unter Linux gehören Dateien unter `daten/` noch root, `rm -rf daten/` braucht dort `sudo`. Der
+  Linux-Test steht noch aus.
 - Wer `kaffee` schon vor den festen Links genutzt hat, legt die Cluster einmal neu an:
   `kaffee aufraeumen`, dann `kaffee bau`.
 
