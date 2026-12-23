@@ -180,10 +180,11 @@ wie im Artikel.
 
 ## Bekannte Grenzen
 
-- Getestet auf macOS mit Docker Desktop 4.103. Erreicht `kaffee` den Cluster bei dir nicht, prüfe
-  unter Settings → Resources → Network die Option „Enable host networking“.
-- Unter Linux gehören Dateien unter `daten/` noch root, `rm -rf daten/` braucht dort `sudo`. Der
-  Linux-Test steht noch aus.
+- Getestet auf macOS mit Docker Desktop 4.103 und auf Debian 13 (x86_64) mit Kernel 7.3 und Docker 29.10.
+  Unter Windows ist es nicht getestet.
+- Erreicht `kaffee` den Cluster unter Docker Desktop nicht, prüfe unter Settings → Resources → Network die
+  Option „Enable host networking“.
+- Unter Linux gehören Dateien unter `daten/` root, `rm -rf daten/` braucht dort `sudo`.
 - Wer `kaffee` schon vor den festen Links genutzt hat, legt die Cluster einmal neu an:
   `kaffee aufraeumen`, dann `kaffee bau`.
 

@@ -195,6 +195,7 @@ forgejo_admin() {
     [ -s "$datei" ] || fehler "Admin barista gibt es, aber $datei fehlt.
 Forgejo neu aufsetzen (Repos in Forgejo gehen dabei verloren, dein lokales Repo nicht):
   docker compose down && rm -rf daten/forgejo daten/zugang/forgejo-admin daten/zugang/argocd-repo-token daten/zugang/runner-*
+(unter Linux in einer Root-Shell, 'sudo -s', denn daten/zugang gehört dort root)
 und danach 'kaffee bau' erneut starten."
   else
     # Erst mit Zufallspasswort anlegen: So steht das gewünschte Passwort nie auf einer Kommandozeile.
@@ -593,7 +594,7 @@ aufraeumen() {
          docker network ls -q --filter "name=^$BETRIEB\$")
   [ -z "$rest" ] || fehler "Es sind noch Container oder Netze übrig (siehe docker ps -a und docker network ls)."
   melde "Beide Cluster sind weg. daten/ bleibt (Images, Forgejo, Datenbank, Zugänge)."
-  echo "   Ganz von vorn: docker compose down && rm -rf daten/"
+  echo "   Ganz von vorn: docker compose down && rm -rf daten/ (unter Linux: sudo rm -rf daten/)"
 }
 
 case "${1:-}" in
