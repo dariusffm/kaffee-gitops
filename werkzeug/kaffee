@@ -102,7 +102,8 @@ cluster_hoch() {
     reste_entfernen "$name"
   fi
   if gibt_es "$name"; then
-    laeuft "$name" || { melde "Starte $name ..."; docker start "$(knoten "$name")" >/dev/null; }
+    # Zuerst das Netz: Belegt noch jemand die Adresse des Knotens, startet er nicht.
+    laeuft "$name" || { melde "Starte $name ..."; netz_verbinden "$name"; docker start "$(knoten "$name")" >/dev/null; }
   else
     melde "Lege $name an (dauert beim ersten Mal 1–2 Minuten) ..."
     reste_entfernen "$name"
@@ -124,16 +125,22 @@ cluster_hoch() {
   kubectl wait node --all --for=condition=Ready --timeout=300s >/dev/null
 }
 
-# Registry und Forgejo unter festen Namen ins Netz des aktiven Clusters hängen.
+# Registry und Forgejo unter festen Namen und Adressen ins Netz des aktiven Clusters hängen.
+# Ohne feste Adresse nähme sich einer von beiden nach einem Neustart von Docker die des Knotens (.2),
+# und der Knoten startet nicht mehr: "Address already in use".
 netz_verbinden() {
-  local netz=$1 eintrag container alias netze
-  for eintrag in kaffee-registry:registry.kaffee.test kaffee-forgejo:git.kaffee.test; do
-    container=${eintrag%%:*}; alias=${eintrag#*:}
-    netze=$(docker container inspect -f '{{json .NetworkSettings.Networks}}' "$container")
-    if ! grep -q "\"$netz\"" <<<"$netze"; then
-      docker network connect --alias "$alias" "$netz" "$container"
-    fi
-  done
+  local netz=$1 container alias nummer teil adresse
+  teil=$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$netz")
+  while read -r container alias nummer; do
+    adresse=$(docker container inspect "$container" | jq -r --arg netz "$netz" '
+      .[0].NetworkSettings.Networks[$netz] | if . == null then "fehlt" else .IPAMConfig.IPv4Address // "wechselnd" end')
+    [ "$adresse" != "${teil%.*}.$nummer" ] || continue
+    [ "$adresse" = fehlt ] || docker network disconnect "$netz" "$container"
+    docker network connect --ip "${teil%.*}.$nummer" --alias "$alias" "$netz" "$container"
+    # Nach dem Umhängen leitet Docker Desktop die Ports im Browser manchmal erst nach einem Neustart weiter.
+    [ "$adresse" = fehlt ] || docker restart "$container" >/dev/null
+  done <<<"kaffee-registry registry.kaffee.test 250
+kaffee-forgejo git.kaffee.test 251"
 }
 
 # ---------------------------------------------------------------- Forgejo
@@ -154,7 +161,7 @@ forgejo_bereit() {
     curl -fsS --max-time 5 "$FORGEJO/api/healthz" >/dev/null 2>&1 && return 0
     sleep 2
   done
-  fehler "Forgejo antwortet nicht auf $FORGEJO."
+  fehler "Forgejo antwortet nicht auf $FORGEJO. Tipp: 'docker compose restart forgejo registry' und neu starten."
 }
 
 forgejo_admin() {
@@ -522,6 +529,7 @@ Zuerst: docker compose run --rm kaffee bau"
   cluster_hoch "$BETRIEB" 10.5.20.0/24 --mount "type=bind,src=$PFAD/daten/datenbank,dst=/var/mnt/kaffee" \
     -p 3082:30082/tcp,3443:30443/tcp
   netz_verbinden "$BETRIEB"
+  forgejo_bereit
   melde "Richte Argo CD ein ..."
   argocd_einrichten
   app_einrichten
