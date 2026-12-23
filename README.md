@@ -6,6 +6,25 @@ Pipeline, die jeden Commit prüft, baut und über Argo CD ausliefert.
 
 Alles läuft auf dem eigenen Rechner. Nötig sind nur Git und Docker mit Compose.
 
+**Linux-Kernel 6.15 oder neuer:** Mit einem älteren startet Talos 1.14 nicht in Docker. `kaffee bau` und
+`kaffee betrieb` brechen dann mit einem Hinweis ab. Das betrifft zum Beispiel Debian 13 mit seinem
+Standard-Kernel 6.12. Welchen Kernel Docker nutzt, zeigt dieser Befehl:
+
+```bash
+docker info --format '{{.KernelVersion}}'
+```
+
+Ist er zu alt, hilft unter Linux ein neuerer Kernel (bei Debian aus den Backports), auf dem Mac ein Update
+von Docker Desktop und unter Windows `wsl --update`.
+
+**Unter Linux auch das Modul `br_netfilter`:** Ohne das Modul findet die Pipeline Forgejo nicht. Bei Docker Desktop
+ist es schon geladen. Fehlt es, meldet `kaffee` das ebenfalls. So lädst du es, auch für die nächsten Starts:
+
+```bash
+sudo modprobe br_netfilter
+echo br_netfilter | sudo tee /etc/modules-load.d/kaffee.conf
+```
+
 ## Schnellstart
 
 ```bash

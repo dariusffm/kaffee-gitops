@@ -31,7 +31,31 @@ fehler() { printf '\n✗ %s\n' "$*" >&2; exit 1; }
 
 # ---------------------------------------------------------------- Vorbereitung
 
+# Talos 1.14 startet in Docker erst ab Kernel 6.15 (windsorcli/cli#3499). Mit einem älteren wartet
+# "talosctl cluster create" ohne klare Meldung. Der Container sieht den Kernel, den Docker nutzt.
+kernel_pruefen() {
+  local kernel
+  kernel=$(uname -r)
+  [[ $kernel =~ ^([0-9]+)\.([0-9]+) ]] || return 0
+  [ $((BASH_REMATCH[1] * 1000 + BASH_REMATCH[2])) -ge 6015 ] \
+    || fehler "Docker läuft hier mit Linux-Kernel $kernel, Talos braucht 6.15 oder neuer.
+Unter Linux: neueren Kernel installieren (bei Debian aus den Backports) und neu starten.
+Auf dem Mac: Docker Desktop aktualisieren.
+Unter Windows: 'wsl --update' in der PowerShell, danach Docker Desktop neu starten."
+}
+
+# Ohne br_netfilter kommen Antworten von Kubernetes-Services im selben Knoten nicht zurück. Dann findet
+# der Runner Forgejo nicht. Bei Docker Desktop ist das Modul geladen, unter Linux nicht immer.
+modul_pruefen() {
+  [ -e /proc/sys/net/bridge/bridge-nf-call-iptables ] \
+    || fehler "Dem Linux-Kernel fehlt das Modul br_netfilter, ohne das Kubernetes hier keine Namen auflöst.
+Laden:                      sudo modprobe br_netfilter
+Nach jedem Start behalten:  echo br_netfilter | sudo tee /etc/modules-load.d/kaffee.conf"
+}
+
 vorbereiten() {
+  kernel_pruefen
+  modul_pruefen
   mkdir -p daten/home daten/registry daten/datenbank "$ZUGANG"
   chmod 700 "$ZUGANG"
   # Forgejo verlangt mindestens 8 Zeichen. Nur einfache Zeichen, weil das Passwort in der
